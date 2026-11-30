@@ -23,7 +23,7 @@ import sys
 
 import numpy as np
 
-T_END = 30.0
+T_END = 30.0   # chart time axes end here (or at the last checkpoint, if later): the same for every case
 
 POST_COLUMNS = [
     "Time", "gas_volume", "d_eq", "x_c", "y_c", "z_c",
@@ -72,16 +72,43 @@ def _ckpts(run, part):
     pat = os.path.join(part, case + "0.f[0-9][0-9][0-9][0-9][0-9]")
     return sorted(glob.glob(pat))
 
+def coords_file(run):
+    """The first checkpoint of the run (part1/, part2/, ..., then the root) that
+    carries mesh coordinates and is long enough to hold them. Each series' first
+    file does, but the frame watcher prunes the rest and an earlier part may hold
+    none at all: assuming part1/ made 9134627's end-of-job merge fail for both cases."""
+    parts = sorted(glob.glob(os.path.join(run, "part[0-9]*")), key=lambda d: int(os.path.basename(d)[4:]))
+    for part in parts + [run]:
+        for fn in _ckpts(run, part):
+            try:
+                with open(fn, "rb") as f:
+                    hdr = f.read(132).split()
+                nxyz, nel, wdsz = int(hdr[2])*int(hdr[3])*int(hdr[4]), int(hdr[5]), int(hdr[1])
+                if hdr[11].startswith(b"X") and os.path.getsize(fn) >= 136 + 4*nel + 3*nel*nxyz*wdsz:
+                    return fn
+            except (OSError, ValueError, IndexError):
+                continue
+    raise RuntimeError("{}: no checkpoint with mesh coordinates".format(run))
+
+
+def start_time(run):
+    """Where the chart time axes start: the run's first data.csv row, rounded down
+    (0 for a run from rest, 20 for a fine mesh interpolated from its Nk60 parent)."""
+    try:
+        with open(os.path.join(run, "data.csv")) as f:
+            first = next(csv.DictReader(f), None)
+        return float(math.floor(float(first["Time"]))) if first else 0.0
+    except (OSError, KeyError, TypeError, ValueError):
+        return 0.0
+
+
 def domain(run):
     """Lower corner and size of the fully periodic box domain, from the
-    coordinates in the run's first checkpoint (4x8x4 in this study, 2x4x2 in
-    gpu/match-nek5000-202605)."""
-    parts = glob.glob(os.path.join(run, "part[0-9]*"))
-    part = sorted(parts, key=lambda d: int(os.path.basename(d)[4:]))[0] if parts else run
-    fn = _ckpts(run, part)[0]
+    coordinates in any of the run's checkpoints that carry them (every series
+    covers the same box; 4x8x4 in this study, 2x4x2 in gpu/match-nek5000-202605)."""
+    fn = coords_file(run)
     with open(fn, "rb") as f:
         hdr = f.read(132).split()
-    assert hdr[11].startswith(b"X"), "{} has no coordinates".format(fn)
     nxyz, nel = int(hdr[2])*int(hdr[3])*int(hdr[4]), int(hdr[5])
     dtype = np.float32 if hdr[1] == b"4" else np.float64
     # Each element's x, y and z blocks follow the endian marker and element ids.
@@ -363,6 +390,7 @@ def frames(run, first, last, label):
     marker.UpdatePipeline()
 
     t_end = builtins.max(T_END, math.ceil(cps[-1][1]))
+    t_start = start_time(run)
 
     def chart(title, src, series, color, ymax, marker_series, bottom_title=""):
         ch = CreateView("XYChartView")
@@ -372,7 +400,7 @@ def frames(run, first, last, label):
         ch.LeftAxisUseCustomRange = 1
         ch.LeftAxisRangeMinimum, ch.LeftAxisRangeMaximum = 0.0, ymax
         ch.BottomAxisUseCustomRange = 1
-        ch.BottomAxisRangeMinimum, ch.BottomAxisRangeMaximum = 0.0, t_end
+        ch.BottomAxisRangeMinimum, ch.BottomAxisRangeMaximum = t_start, t_end
         ch.BottomAxisTitle = bottom_title
         ch.LeftAxisLabelFontSize = ch.BottomAxisLabelFontSize = 20
         ch.BottomAxisTitleFontSize = 22
@@ -424,14 +452,13 @@ def frames(run, first, last, label):
             Delete(old)
             current = nek
         set_marker(t)
-        # Readable case name: "Bo0.25-aurora/Nk27" -> "Eo0.25 Nk27". Falls back to the
-        # caller's label if the path does not look like a study dir.
+        # Readable case name, "Eo0.25 Nk27", from the directory being rendered. It is
+        # either a flat stage named "<study>_<mesh>" (the old render/Bo0.25-aurora_Nk27),
+        # or <study>/<mesh> itself, or a stage inside the study named .anim-<mesh> (the
+        # in-job watcher) or .rend-<mesh> (render-ckpts.sh, local-render.sh). Anything
+        # else falls back to the caller's label.
         try:
-            # The stage dir is "<prefix>_<study>_<mesh>" (e.g. render_Bo4-aurora_Nk40), so split on
-            # the underscore that precedes a Bo<Eo> token rather than trusting the parent dir name.
             _base = os.path.basename(run.rstrip("/"))
-            # Stage dirs are <root>/render/<study>_<mesh>: the basename is "Bo0.25-aurora_Nk27",
-            # with NO "render_" prefix (render is the parent). Match "<Bo...>-<cluster>_<Nk>".
             _m = re.search(r"(Bo[0-9.]+)-[A-Za-z0-9]+_(Nk[0-9]+)$", _base)
             if _m:
                 _eo = "Eo" + _m.group(1)[2:]
