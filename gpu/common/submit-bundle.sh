@@ -20,7 +20,11 @@
 #                      checkpoints from an earlier job, and skip any case whose
 #                      data.csv has reached endTime
 #   DEPEND=<jobid>     start only after job <jobid> ends successfully
+#   LOCK_FILE=<path>   hold this file (job id inside) while the job runs, so a
+#                      resubmission can tell the case already has a live job
 # The job exits non-zero if any case fails, which ends the chain there.
+# A case starting from an interpolated restart (startFrom = <file>+int) gets
+# ldimt raised to the number of scalars + 1 and is built again (see run_case).
 set -euo pipefail
 
 : ${PROJ_ID:?PROJ_ID must be set}
@@ -29,6 +33,7 @@ set -euo pipefail
 : ${NEKRS_JITC_NTHREADS:=7}
 : ${PREPARE_RESTART:=0}
 : ${DEPEND:=}
+: ${LOCK_FILE:=}
 
 if [ $# -lt 2 ]; then
     echo "Usage: PROJ_ID=<project> QUEUE=<queue> $0 <hh:mm> <dir>:<nodes> [<dir>:<nodes> ...]"
@@ -133,6 +138,7 @@ export MPICH_OFI_NIC_POLICY=NUMA
 export MPIR_CVAR_CH4_OFI_ENABLE_RMA=0
 
 prepare_restart=$PREPARE_RESTART
+lock_file="$LOCK_FILE"
 scripts=$(cd "$(dirname "$0")" && pwd)
 gpu_per_node=$gpu_per_node
 cores_per_numa=$cores_per_numa
@@ -143,6 +149,10 @@ nodes=(${nodes[*]})
 EOF
 cat >> $SFILE <<'EOF'
 jobid=${PBS_JOBID%%.*}
+if [ -n "$lock_file" ]; then
+    echo $jobid > "$lock_file"
+    trap 'rm -f "$lock_file"' EXIT
+fi
 bin=$NEKRS_HOME/bin/nekrs
 mapfile -t all_hosts < <(awk '!seen[$0]++' $PBS_NODEFILE)
 
@@ -205,6 +215,22 @@ run_case() {
             -n $gpu_per_node -ppn $gpu_per_node -d $cores_per_numa --cpu-bind depth \
             ./.lhelper $bin --setup $casename --backend CUDA --device-id 0 --build-only $ntasks
         status=$?
+        # An interpolated restart (startFrom = <file>+int) needs ldimt one larger than the number
+        # of scalars, or the last passive scalar is lost (see submit-bundle-frontier.sh): raise it
+        # in SIZE and build again.
+        size=.cache/nek5000/SIZE
+        if [ $status -eq 0 ] && grep -q '^startFrom *=.*+int' $casename.par && [ -f $size ]; then
+            nscalar=$(awk -F= '/^scalars *=/ {print split($2, a, ",")}' $casename.par)
+            ldimt=$(sed -n 's/.*parameter (ldimt=\([0-9]*\)).*/\1/p' $size)
+            if [ -n "$nscalar" ] && [ -n "$ldimt" ] && [ "$ldimt" -le "$nscalar" ]; then
+                sed -i "s/parameter (ldimt=$ldimt)/parameter (ldimt=$((nscalar + 1)))/" $size
+                echo "$(date) ldimt $ldimt -> $((nscalar + 1)) for the interpolated restart, precompilation"
+                NEKRS_JITC_NTHREADS=$jitc_nthreads mpiexec --hostfile nodes-$jobid \
+                    -n $gpu_per_node -ppn $gpu_per_node -d $cores_per_numa --cpu-bind depth \
+                    ./.lhelper $bin --setup $casename --backend CUDA --device-id 0 --build-only $ntasks
+                status=$?
+            fi
+        fi
         if [ $status -eq 0 ]; then
             echo "$(date) actual run"
             mpiexec --hostfile nodes-$jobid \
