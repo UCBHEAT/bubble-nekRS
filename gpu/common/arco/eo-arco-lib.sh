@@ -1,5 +1,5 @@
-# eo-arco-lib.sh -- the Aurora job library (../aurora/eo-bundle-lib.sh) for arco (INL: Slurm, one
-# node of 8 H200 GPUs per case, OpenMPI). Source it from run-case.sbatch; it defines the
+# eo-arco-lib.sh -- the Aurora job library (../aurora/eo-bundle-lib.sh) for arco (INL: Slurm, nodes
+# of 8 H200 GPUs, one or two per case, OpenMPI). Source it from run-case.sbatch; it defines the
 # environment, then prepare, start_watcher, stop_watchers and run_case, which behave as on Aurora:
 #   * prepare <dir>: clear stale markers and arm the restart from the newest complete checkpoint
 #     (prepare-restart.sh), leaving an already armed restart alone;
@@ -10,10 +10,10 @@
 # Deployed at $R/tools/eo-arco-lib.sh on arco, with prepare-restart.sh, clean_csv.py and
 # render-ckpts.sh beside it and watch/ next to tools/ (see README.md here).
 #
-# The MPI launch is the one every arco run so far used (job 19875 and earlier): one node,
-# shared-memory transport only, no binding. A case never spans nodes, and several cases on one node
-# contend for its 64 CPUs (Bo0.25 per-case cost went up 4x with three on a node), so a case takes a
-# whole node: 8 GPUs and all 64 CPUs.
+# On one node the MPI launch is the one every arco run before 2026-12 used (job 19875 and
+# earlier): shared-memory transport only, no binding. Several cases on one node contend for its 64
+# CPUs (Bo0.25 per-case cost went up 4x with three on a node), so a case takes whole nodes: 8 GPUs
+# and all 64 CPUs each. A case may span nodes (set_mpi below).
 R=/ibmstor/scratch/libenj/answinter26
 OPT=/ibmstor/scratch/libenj/opt
 scripts=$R/tools
@@ -29,9 +29,35 @@ STALL_S=${STALL_S:-2400}
 MAX_RETRY=${MAX_RETRY:-2}
 MIN_LEFT_S=${MIN_LEFT_S:-5400}
 watch_pids=() watch_stops=()
-mpi=(mpiexec --use-hwthread-cpus --oversubscribe --bind-to none --mca pml ob1 --mca btl self,vader --mca mtl ^ofi -x OMP_NUM_THREADS=1)
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*"; }
+
+# set_mpi <nodes> <ranks per node>: the mpiexec command line, in $mpi.
+# One node: shared memory only (btl self,vader), as every earlier arco run.
+# Several nodes: the compute nodes reach each other only over InfiniBand (4x NDR per node, mlx5_0-3,
+# IP over IB as ibs1/ibs2/ibs5/ibs7 on 10.48.40.0/21). Their Ethernet port (eno1np0, 172.16.1.x)
+# does not route between nodes, which is why a default multi-node launch failed in 2026-11 with
+# "No route to host". So the launcher's own traffic (PRRTE) goes over ibs1, ranks are placed
+# <ranks per node> per node, and ARCO_MPI picks the transport between ranks:
+#   tcp    ob1: shared memory within a node, TCP over ibs1 between nodes (the default);
+#   verbs  cm + libfabric verbs;ofi_rxm, native InfiniBand for every message.
+# nekRS stages its MPI traffic through host memory here (NEKRS_GPU_MPI = 0 in nekrs.conf), so
+# neither needs a GPU-aware transport. tools/mpitest checks a launch in a minute.
+set_mpi() {
+    local nodes=$1 ppn=$2
+    if [ "$nodes" -le 1 ]; then
+        mpi=(mpiexec --use-hwthread-cpus --oversubscribe --bind-to none --mca pml ob1 --mca btl self,vader --mca mtl ^ofi -x OMP_NUM_THREADS=1)
+        return 0
+    fi
+    mpi=(mpiexec --use-hwthread-cpus --bind-to none --map-by ppr:$ppn:node:OVERSUBSCRIBE --prtemca oob_tcp_if_include ibs1 -x OMP_NUM_THREADS=1)
+    case ${ARCO_MPI:-tcp} in
+        tcp) mpi+=(--mca pml ob1 --mca btl self,vader,tcp --mca mtl ^ofi --mca btl_tcp_if_include ibs1) ;;
+        verbs) mpi+=(--mca pml cm --mca mtl ofi --mca mtl_ofi_provider_include "verbs;ofi_rxm" -x "FI_PROVIDER=verbs;ofi_rxm") ;;
+        *) log "set_mpi: unknown ARCO_MPI '$ARCO_MPI'"; return 1 ;;
+    esac
+}
+nodes=${SLURM_JOB_NUM_NODES:-1}
+set_mpi $nodes ${SLURM_GPUS_ON_NODE:-8}
 walltime_left() { echo $(( BUBBLE_STOP_AT + 600 - $(date +%s) )); }
 last_t() { tail -1 "$1/data.csv" 2>/dev/null | cut -d, -f1; }
 reached_end() {

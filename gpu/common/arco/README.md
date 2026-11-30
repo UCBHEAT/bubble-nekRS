@@ -8,15 +8,20 @@ checkpoint (size from its header), stall watchdog, in-job frame watcher (`../aur
 | File | Does |
 |---|---|
 | `eo-arco-lib.sh` | environment (modules, nekRS-LS a48ee9fc5), ParaView set-up, `prepare`, `start_watcher`, `run_case` with the watchdog |
-| `run-case.sbatch` | one case on one node: prepare, watcher, run, wrap up |
+| `run-case.sbatch` | one case on one or two nodes: prepare, watcher, run, wrap up |
 | `submit-arco.sh` | `submit-arco.sh <case> <gpus> <hours> [keep]`: (re)submits a case, refuses one with a live job |
 | `render-arco.sh` | `../aurora/render-ckpts.sh` with the arco ParaView set-up, on the login node or in a 1-GPU job |
+| `stop-at.sh` | `stop-at.sh <case> <job> <t>`: cancels a job once the case has a complete checkpoint at t and its frame (login node) |
+| `handover.sh` | moves a running case onto two nodes after a passing `test-2node.sbatch`, falling back to one node (login node) |
+| `mpitest.c` | a one-minute check of a (multi-node) launch: placement, GPUs, cross-node ping-pong, allreduce |
 
 ## Deployment
 
 ```
 R=/ibmstor/scratch/libenj/answinter26
 $R/tools/   eo-arco-lib.sh run-case.sbatch submit-arco.sh render-arco.sh      <- this directory
+            stop-at.sh handover.sh mpitest (mpicc, see mpitest.c)
+            test-2node.sbatch (../../pid-mesh-sensitivity/arco/)
             prepare-restart.sh (../)  render-ckpts.sh clean_csv.py (../aurora/)
             branch-start.sh add-coords.py (scripts/)
 $R/watch/   ckpt_watch.py run_watch.sh frame_one.py animate_ms.py              <- ../aurora/watch/
@@ -50,15 +55,26 @@ frame) takes ~70 s and ~20 GB on the login node.
 
 * **Every job must request a GPU**, `--wckey=neup` (account `external`). A user may hold
   **16 GPUs** in all, whatever the job count; 7 days per job.
-* **One case per node.** Cases sharing a node contend for its 64 CPUs (three Eo 0.25 cases on one
-  node ran 4x slower each), so `submit-arco.sh` asks for 8 CPUs per GPU: all 64 for 8 GPUs. The
-  watcher renders on the last 16 of them.
-* **Single-node MPI.** The launch is the one every arco run has used: OpenMPI, shared-memory
-  transport only (`--mca pml ob1 --mca btl self,vader --mca mtl ^ofi`), no binding. A case never
-  spans nodes; two-node runs are untested.
+* **One case per node** (or two nodes per case). Cases sharing a node contend for its 64 CPUs
+  (three Eo 0.25 cases on one node ran 4x slower each), so `submit-arco.sh` asks for 8 CPUs per GPU:
+  all 64 for 8 GPUs. The watcher renders on the last 16 of them (on the first node).
+* **MPI.** On one node the launch is the one every arco run before 2026-12 used: OpenMPI, shared
+  memory only (`--mca pml ob1 --mca btl self,vader --mca mtl ^ofi`), no binding. The default OFI MTL
+  deadlocks at 4+ ranks. A case can span whole nodes (`submit-arco.sh <case> 16 ...`). The compute
+  nodes reach each other only over InfiniBand: 4x NDR per node (mlx5_0-3), with IP over IB on
+  ibs1/ibs2/ibs5/ibs7 (10.48.40.0/21). Their Ethernet port (eno1np0, 172.16.1.x) does not route
+  between nodes, which is why an earlier default multi-node launch failed with "No route to host".
+  `set_mpi` therefore keeps the launcher on ibs1 and places 8 ranks per node, with `ARCO_MPI`
+  choosing the transport between ranks: `tcp` (ob1, TCP over ibs1; the default) or `verbs` (cm +
+  libfabric `verbs;ofi_rxm`). Between two compute nodes libfabric's `fi_pingpong` measured 37 us
+  (tcp) and 14 us (verbs) per 8 KB round trip (2026-11-30). On the login node the verbs MTL timed out
+  connecting even at 2 ranks. nekRS stages MPI through host memory here (`NEKRS_GPU_MPI = 0` in
+  nekrs.conf). `test-2node.sbatch` measures what a second node is worth for a case before
+  `handover.sh` moves it.
 * **Scratch has room** (`/ibmstor/scratch`, ~900 TB free), so `submit-arco.sh` keeps every 0.1
   checkpoint by default (`keep = all`): frames are rendered in the job, nothing is pruned.
 * The login node is reached only through the WSL control master, never by a fresh login (SecurID;
   repeated BatchMode attempts got the campaign's hosts IP-banned at INL in 2026-11).
-* Measured on 8 H200s: Eo 0.25 Nk60 (154,652 elements, 53M GLL points) at 0.178 s/step and Eo 4
-  Nk60 (212,064 elements, 73M points, job 21000) at 0.24 s/step, i.e. ~37M points per GPU-second.
+* Measured on 8 H200s: Eo 0.25 Nk60 (154,652 elements, 53M GLL points) at 0.178 s/step, Eo 4
+  Nk60 (212,064 elements, 73M points, job 21000) at 0.24 s/step and Eo 20 Nk60 (596,848 elements,
+  205M points, job 21027) at 0.55 s/step.
