@@ -37,6 +37,8 @@
 # deletes it, keeping the first file (mesh coordinates), the newest, and the WATCH_KEEP times
 # (t = 20 is the branch point every fine mesh interpolates from; 26 the final state; Bo4's t = 0.6
 # still needs its frame).
+# 2026-11-30, after submission (PR review): a case whose prepare() fails is left out and the other
+# still runs, instead of the whole job exiting. Job 9141943 runs the copy PBS spooled at qsub.
 export BUBBLE_STOP_AT=$(($(date +%s) + 216000 - 300))
 export MAX_RETRY=8 STALL_S=1200
 source /lus/flare/projects/nek-vf/benl/answinter26/tools/eo-bundle-lib.sh
@@ -50,21 +52,21 @@ n20=$(( ${#hosts[@]} - n4 ))
 [ $n20 -ge 9 ] || { log "only ${#hosts[@]} nodes passed the GPU check, too few"; exit 1; }
 log "Bo20 Nk60 on $n20 nodes, Bo4 Nk60 on $n4"
 
-prepare $B20 || { log "prepare $B20 failed"; exit 1; }
-prepare $B4 || { log "prepare $B4 failed"; exit 1; }
+# A case that cannot be prepared is left out; the other keeps the run slot it queued for.
+ok20=0 ok4=0
+prepare $B20 && ok20=1 || log "prepare $B20 failed: Bo20 Nk60 is not run in this job"
+prepare $B4 && ok4=1 || log "prepare $B4 failed: Bo4 Nk60 is not run in this job"
+[ $ok20 = 1 ] || [ $ok4 = 1 ] || exit 1
 for d in $B20 $B4; do
+    [ -L $d/restart.fld ] || continue
     log "$d: $(grep -E '^startFrom' $d/bubble.par) -> $(readlink $d/restart.fld)  t(restart)=$(head -c 132 $d/$(readlink $d/restart.fld) | awk '{print $8}')  data.csv t=$(last_t $d)  udf $(md5sum < $d/bubble.udf | cut -c1-8)"
 done
 
-start_watcher $B20 "20 26" 120
-start_watcher $B4 "0.6 20 26" 60
-
-run_case $B20 0 $n20 &
-p20=$!
-run_case $B4 $n20 $n4 &
-p4=$!
-wait $p20; s20=$?
-wait $p4; s4=$?
+s20=1 s4=1
+if [ $ok20 = 1 ]; then start_watcher $B20 "20 26" 120; run_case $B20 0 $n20 & p20=$!; fi
+if [ $ok4 = 1 ]; then start_watcher $B4 "0.6 20 26" 60; run_case $B4 $n20 $n4 & p4=$!; fi
+if [ $ok20 = 1 ]; then wait $p20; s20=$?; fi
+if [ $ok4 = 1 ]; then wait $p4; s4=$?; fi
 log "Bo20 Nk60 exit $s20 (t=$(last_t $B20)), Bo4 Nk60 exit $s4 (t=$(last_t $B4))"
 stop_watchers
 log "done"

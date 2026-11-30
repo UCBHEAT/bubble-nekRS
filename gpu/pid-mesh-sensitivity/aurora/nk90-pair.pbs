@@ -24,6 +24,10 @@
 # ldimt bumped by run_case); a resubmit after a walltime stop restarts from restart.fld instead.
 # Frames for every 0.1 unit (render-then-prune); kept checkpoints: the first (t = 20.1, with mesh
 # coordinates), the newest and t = 26.
+# 2026-11-30, after submission (PR review): each case is checked on its own (a failing one is left
+# out, the other still runs), and case.hpp must carry the case's own Re and We: both cases share
+# one mesh (same md5), so a swapped case.hpp would otherwise run without any error. Job 9140903
+# runs the copy PBS spooled at qsub; its two case.hpp were checked by hand on 2026-11-30.
 export BUBBLE_STOP_AT=$(($(date +%s) + 108000 - 300))
 source /lus/flare/projects/nek-vf/benl/answinter26/tools/eo-bundle-lib.sh
 C1=$A/Bo0.25-aurora/Nk90
@@ -36,30 +40,34 @@ n2=$(( ${#hosts[@]} - n1 ))
 [ $n2 -ge 6 ] || { log "only ${#hosts[@]} nodes passed the GPU check, too few"; exit 1; }
 log "Eo 0.25 Nk90 on $n1 nodes, Eo 1 Nk90 on $n2"
 
-for d in $C1 $C2; do
+# check_case <dir> <Re> <We>: ready to run, with the case's own physics.
+check_case() {
+    local d=$1 re=$2 we=$3
+    grep -q "static double Re = $re;" $d/case.hpp && grep -q "static double We = $we;" $d/case.hpp \
+        || { log "$d: case.hpp is not Re = $re, We = $we"; return 1; }
     if grep -q '^startFrom *= *start.fld+int' $d/bubble.par; then
         rm -f $d/.running $d/.claimed-elsewhere
-        [ -f $d/start.fld ] || { log "$d: start.fld missing"; exit 1; }
-        [ "$(md5sum < $d/bubble.udf | cut -c1-8)" = 028d1f3f ] || { log "$d: stale udf"; exit 1; }
-        log "$d: interpolated start from start.fld ($(stat -c %s $d/start.fld) B), $(grep -E 'static double (Re|We)' $d/case.hpp | tr -s ' ' | tr '\n' ' ')"
+        [ -f $d/start.fld ] || { log "$d: start.fld missing"; return 1; }
+        [ "$(md5sum < $d/bubble.udf | cut -c1-8)" = 028d1f3f ] || { log "$d: stale udf"; return 1; }
+        log "$d: interpolated start from start.fld ($(stat -c %s $d/start.fld) B), Re = $re, We = $we"
     else
-        prepare $d || { log "prepare $d failed"; exit 1; }
+        prepare $d || { log "prepare $d failed"; return 1; }
         log "$d: restart from $(readlink $d/restart.fld), data.csv t=$(last_t $d)"
     fi
-done
+}
+ok1=0 ok2=0
+check_case $C1 81.83 0.6667 && ok1=1 || log "Eo 0.25 Nk90 is not run in this job"
+check_case $C2 231.4 2.667 && ok2=1 || log "Eo 1 Nk90 is not run in this job"
+[ $ok1 = 1 ] || [ $ok2 = 1 ] || exit 1
 
-start_watcher $C1 "26" 60
-start_watcher $C2 "26" 60
-
-run_case $C1 0 $n1 &
-p1=$!
-run_case $C2 $n1 $n2 &
-p2=$!
-wait $p1; s1=$?
-wait $p2; s2=$?
+s1=1 s2=1
+if [ $ok1 = 1 ]; then start_watcher $C1 "26" 60; run_case $C1 0 $n1 & p1=$!; fi
+if [ $ok2 = 1 ]; then start_watcher $C2 "26" 60; run_case $C2 $n1 $n2 & p2=$!; fi
+if [ $ok1 = 1 ]; then wait $p1; s1=$?; fi
+if [ $ok2 = 1 ]; then wait $p2; s2=$?; fi
 # a later resubmit must restart, not re-interpolate
 for d in $C1 $C2; do
-    compgen -G "$d/bubble0.f[0-9]*" > /dev/null && sed -i 's/^startFrom *= *start.fld+int.*/#startFrom = start.fld+int+u+p+s (first run done)/' $d/bubble.par
+    compgen -G "$d/bubble0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null && sed -i 's/^startFrom *= *start.fld+int.*/#startFrom = start.fld+int+u+p+s (first run done)/' $d/bubble.par
 done
 log "Eo 0.25 Nk90 exit $s1 (t=$(last_t $C1)), Eo 1 Nk90 exit $s2 (t=$(last_t $C2))"
 stop_watchers
