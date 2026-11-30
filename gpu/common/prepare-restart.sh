@@ -8,7 +8,51 @@
 # further species of gpu/pid-mesh-sensitivity) keeps accumulating in place;
 # rows written after the restart checkpoint are dropped so the restarted run
 # doesn't duplicate them.
+#
+# The restart file is the newest COMPLETE checkpoint: one whose size is the one
+# its header implies. A job killed or hung while writing leaves a short last
+# file; it is moved aside as <file>.incomplete and the one before it is used.
 set -euo pipefail
+
+# expected_size <file>: the size a complete single-file nekRS field file has, from
+# its 132-byte header (header and endian tag, the element ids, then for every field
+# component the values and a per-element min/max), or nothing when the header cannot
+# say. The same rule as gpu/common/aurora/watch/ckpt_watch.py's expected_size().
+expected_size() {
+    { head -c 132 "$1" 2>/dev/null | awk '
+        $1 ~ /^#std/ && $11 == 1 {
+            tag = $12; n = 0
+            while (length(tag)) {
+                c = substr(tag, 1, 1)
+                if (c == "X" || c == "U") { n += 3; tag = substr(tag, 2) }
+                else if (c == "P" || c == "T") { n += 1; tag = substr(tag, 2) }
+                else if (c == "S" && substr(tag, 2, 2) ~ /^[0-9][0-9]$/) { n += substr(tag, 2, 2); tag = substr(tag, 4) }
+                else exit
+            }
+            printf "%.0f\n", 136 + 4 * $6 + $6 * n * ($3 * $4 * $5 * $2 + 2 * $2)
+        }'; } || true
+}
+
+# pick_last <file>...: set $last to the newest complete file of a series (in order),
+# moving every newer incomplete one aside. Without header information, the old
+# rule: the newest file is short if it differs in size from the one before it.
+pick_last() {
+    local arr=("$@") n=$# i f sz exp
+    last=
+    for ((i = n - 1; i >= 0; i--)); do
+        f=${arr[i]}
+        sz=$(stat -c %s "$f")
+        exp=$(expected_size "$f")
+        if [ -n "$exp" ]; then
+            if [ "$sz" = "$exp" ]; then last=$f; return 0; fi
+        elif [ $i -lt $((n - 1)) ] || [ $n -le 2 ] || [ "$sz" = "$(stat -c %s "${arr[i - 1]}")" ]; then
+            last=$f; return 0
+        fi
+        echo "$dir: $f is incomplete ($sz bytes${exp:+, its header implies $exp}), moving it to $f.incomplete"
+        mv "$f" "$f.incomplete"
+    done
+    return 1
+}
 
 for dir in "$@"; do
     (
@@ -19,27 +63,26 @@ for dir in "$@"; do
         exit 1
     fi
     casename=${pars[0]%.par}
-    files=($(ls ${casename}0.f[0-9]* 2>/dev/null || true))
-    if [ ${#files[@]} -eq 0 ]; then
+    # Exactly five digits: <file>.incomplete is not a checkpoint.
+    files=($(ls ${casename}0.f[0-9][0-9][0-9][0-9][0-9] 2>/dev/null || true))
+    last=
+    if [ ${#files[@]} -gt 0 ]; then
+        pick_last "${files[@]}" || true
+    fi
+    if [ -z "$last" ]; then
         # A case already restarted before keeps its checkpoints in part<N>/ (that is where this
-        # script moved them last time), so the case root can legitimately hold none. Without this
-        # branch the script exits 1, and under `set -e` in submit-bundle that aborts the whole job
-        # -- which is what Bo20 Nk60 (only checkpoint: part1/bubble0.f00026) would have done to
-        # Aurora job 9123291 on 2026-11-24.
+        # script moved them last time), so the case root can legitimately hold none (or only a
+        # short file from a job that died writing). Without this branch the script exits 1, and
+        # under `set -e` in submit-bundle that aborts the whole job -- which is what Bo20 Nk60
+        # (only checkpoint: part1/bubble0.f00026) would have done to Aurora job 9123291 on
+        # 2026-11-24.
         #
-        # The newest part<N>/ is the live series. Move its files back to the case root (rename to
-        # the next free part), or simply adopt the newest part's last checkpoint as restart.fld
-        # without moving anything, which is what nekRS needs.
+        # The newest part<N>/ is the live series: adopt its last complete checkpoint as
+        # restart.fld without moving anything, which is what nekRS needs.
         lastpart=$(ls -d part[0-9]* 2>/dev/null | sort -V | tail -1 || true)
-        if [ -n "$lastpart" ] && compgen -G "$lastpart/${casename}0.f[0-9]*" > /dev/null; then
-            files=($(ls "$lastpart"/${casename}0.f[0-9]* 2>/dev/null | sort))
-            last=${files[-1]}
-            if [ ${#files[@]} -gt 2 ] && \
-               [ $(stat -c %s "$last") -ne $(stat -c %s "${files[-2]}") ]; then
-                echo "$dir: $last is incomplete, moving it to $last.incomplete"
-                mv "$last" "$last.incomplete"
-                last=${files[-2]}
-            fi
+        if [ -n "$lastpart" ] && compgen -G "$lastpart/${casename}0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
+            files=($(ls "$lastpart"/${casename}0.f[0-9][0-9][0-9][0-9][0-9] 2>/dev/null | sort))
+            pick_last "${files[@]}" || { echo "$dir: no complete checkpoint in $lastpart"; exit 1; }
             t_restart=$(head -c 132 "$last" | awk '{print $8}')
             ln -sfn "$last" restart.fld
             sed -i 's/^#\?startFrom *=.*/startFrom = restart.fld/' $casename.par
@@ -56,21 +99,12 @@ for dir in "$@"; do
         echo "$dir: no checkpoints to restart from"
         exit 1
     fi
-
-    # A job killed while writing leaves a short last file; don't restart from it.
-    last=${files[-1]}
-    if [ ${#files[@]} -gt 2 ] && \
-       [ $(stat -c %s "$last") -ne $(stat -c %s "${files[-2]}") ]; then
-        echo "$dir: $last is incomplete, moving it to $last.incomplete"
-        mv "$last" "$last.incomplete"
-        last=${files[-2]}
-    fi
     t_restart=$(head -c 132 "$last" | awk '{print $8}')
 
     part=1
     while [ -e part$part ]; do part=$((part + 1)); done
     mkdir part$part
-    mv ${casename}0.f[0-9]* part$part/
+    mv ${casename}0.f[0-9]* part$part/      # the .incomplete files go with their series
     mv logfile-* nodes-* nekRS_*.e* part$part/ 2>/dev/null || true
     if [ -e $casename.nek5000 ]; then mv $casename.nek5000 part$part/; fi
 
