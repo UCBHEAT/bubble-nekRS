@@ -51,7 +51,9 @@ log() { echo "$(date '+%m-%d %H:%M:%S') $*"; }
 good_hosts() {
     local all h
     mapfile -t all < <(awk '!seen[$0]++' "$PBS_NODEFILE")
-    (cd $A/submit && mpiexec --no-vni -n ${#all[@]} -ppn 1 ./.gpucheck 6 > gpucheck-$jobid 2>&1 || true)
+    # timeout: a node whose Level Zero set-up hangs (rather than erroring) would otherwise hold the
+    # whole job here for its walltime without a single step.
+    (cd $A/submit && timeout 300 mpiexec --no-vni -n ${#all[@]} -ppn 1 ./.gpucheck 6 > gpucheck-$jobid 2>&1 || true)
     hosts=()
     for h in "${all[@]}"; do
         grep -q "^${h%%.*} OK" $A/submit/gpucheck-$jobid && hosts+=("$h")
@@ -133,7 +135,7 @@ run_watched() {
 run_case() {
     local dir=$1 first=$2 n=$3 casename=bubble
     local ntasks=$((n * ranks_per_node)) status=1 try size nscalar ldimt
-    cd $dir
+    cd $dir || { log "run_case: cannot cd to $dir"; return 1; }
     echo $jobid > .running
     for try in $(seq 0 $MAX_RETRY); do
         # Hostfiles are (re)written for every attempt: prepare-restart.sh moves the root's
@@ -180,17 +182,17 @@ run_case() {
 # prepare <dir>: clear stale ownership markers and arm the restart from the newest checkpoint
 # (prepare-restart.sh: root series -> part<N>/, restart.fld, data*.csv trimmed to the restart time).
 # A restart the watchdog's prepare-restart.sh already armed (restart.fld = the newest part's last
-# checkpoint, root series empty) is left alone: prepare-restart.sh's "already in part<N>" branch
-# trims data*.csv with t < t_restart, which drops the restart row when the header time is a hair
-# below it (Bo20 Nk60: row 4.500025 vs header 4.500024999993).
+# checkpoint, root series empty) is left alone; prepare-restart.sh is only run when there is a new
+# series to move or restart.fld is stale. Checkpoint globs take exactly five digits, so a
+# <file>.incomplete that prepare-restart.sh moved aside is not mistaken for one.
 prepare() {
     local d=$1 lp last
     rm -f $d/.running $d/.claimed-elsewhere
-    if compgen -G "$d/bubble0.f[0-9]*" > /dev/null; then
+    if compgen -G "$d/bubble0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
         $scripts/prepare-restart.sh $d || return 1
-    elif compgen -G "$d/part*/bubble0.f[0-9]*" > /dev/null; then
+    elif compgen -G "$d/part*/bubble0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
         lp=$(cd $d && ls -d part[0-9]* | sort -V | tail -1)
-        last=$(cd $d && ls $lp/bubble0.f[0-9]* 2>/dev/null | sort | tail -1)
+        last=$(cd $d && ls $lp/bubble0.f[0-9][0-9][0-9][0-9][0-9] 2>/dev/null | sort | tail -1)
         if [ -n "$last" ] && [ "$(readlink $d/restart.fld)" = "$last" ] && grep -q '^startFrom *= *restart.fld' $d/bubble.par; then
             log "$d: restart already armed at $last"
         else
