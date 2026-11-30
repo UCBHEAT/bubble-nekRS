@@ -1,0 +1,71 @@
+#!/bin/bash
+#PBS -A nek-vf
+#PBS -q capacity
+#PBS -N Nk60Parents3
+#PBS -l select=15
+#PBS -l place=scatter
+#PBS -l walltime=60:00:00
+#PBS -l filesystems=home:flare
+#PBS -k doe
+#PBS -j oe
+#PBS -m abe
+#PBS -M ben_li@berkeley.edu
+#PBS -V
+# v3 (2026-11-29): resubmission of 9134627 (v2). Its Bo20 run hung silently at t = 4.562; the stall
+# watchdog killed it and armed the restart from t = 4.5, but the retry died at once ("Couldn't open
+# nodes-9134627": prepare-restart.sh moves nodes-* into part<N>/), leaving Bo20's 12 nodes idle.
+# eo-bundle-lib.sh now rewrites the hostfiles for every attempt. Rates in 9134627: Bo20 ~2.2 h/unit
+# (21.5 units from 4.5 -> ~47 h), Bo4 ~2.9 h/unit.
+# 11-29 21:20 update: 9134627's Bo4 run then hung too (t = 16.524, 20:10 UTC; third silent hang after
+# Bo4 12.896 in 9123291 and Bo20 4.562), and its retry died of the same hostfile bug, ending the job.
+# Both restarts are armed (Bo20 part2/bubble0.f00017 t = 4.5, Bo4 part3/bubble0.f00036 t = 16.5;
+# prepare() now leaves an armed restart alone). Bo4: 9.5 units -> ~28 h. With a hang every 4-11 h,
+# MAX_RETRY is 8 (was 2) and STALL_S 1200 s (was 2400; the longest legitimate silence, a Bo20
+# checkpoint write, is ~130 s).
+#
+# The two Nk60 PARENTS that gate every Eo 4 and Eo 20 fine mesh (Nk90/Nk135/Nk202):
+#   Bo20-aurora/Nk60  596,848 el, t = 2.70 -> 26  (23.3 units; last ran 9114088 on 13 nodes, 0.156 s/step)
+#   Bo4-aurora/Nk60   212,064 el, t = 12.80 -> 26 (13.2 units; 9123291 on 2 nodes, 0.34 s/step,
+#                     solver died silently at 12.896 and the job sat 9 h)
+# Replaces 9128619 (nk60-parents.pbs), whose two mpiexec calls both took the whole PBS_NODEFILE
+# (overlapping on the first 7-8 nodes), had no .lhelper GPU-tile wrapper, no walltime guard and no
+# frame watcher.
+#
+# Split: Bo20 12 nodes (2.1M GLL/rank, ~43 h), Bo4 3 nodes (3.0M GLL/rank, ~40 h); both fit 60 h.
+# A node failing the GPU check comes out of Bo20's share.
+# Frames: each case's watcher renders every 0.1-unit checkpoint to frames/frame_<10t>.png, then
+# deletes it, keeping the first file (mesh coordinates), the newest, and the WATCH_KEEP times
+# (t = 20 is the branch point every fine mesh interpolates from; 26 the final state; Bo4's t = 0.6
+# still needs its frame).
+export BUBBLE_STOP_AT=$(($(date +%s) + 216000 - 300))
+export MAX_RETRY=8 STALL_S=1200
+source /lus/flare/projects/nek-vf/benl/answinter26/tools/eo-bundle-lib.sh
+B20=$A/Bo20-aurora/Nk60
+B4=$A/Bo4-aurora/Nk60
+log "job $PBS_JOBID"
+
+good_hosts
+n4=3
+n20=$(( ${#hosts[@]} - n4 ))
+[ $n20 -ge 9 ] || { log "only ${#hosts[@]} nodes passed the GPU check, too few"; exit 1; }
+log "Bo20 Nk60 on $n20 nodes, Bo4 Nk60 on $n4"
+
+prepare $B20 || { log "prepare $B20 failed"; exit 1; }
+prepare $B4 || { log "prepare $B4 failed"; exit 1; }
+for d in $B20 $B4; do
+    log "$d: $(grep -E '^startFrom' $d/bubble.par) -> $(readlink $d/restart.fld)  t(restart)=$(head -c 132 $d/$(readlink $d/restart.fld) | awk '{print $8}')  data.csv t=$(last_t $d)  udf $(md5sum < $d/bubble.udf | cut -c1-8)"
+done
+
+start_watcher $B20 "20 26" 120
+start_watcher $B4 "0.6 20 26" 60
+
+run_case $B20 0 $n20 &
+p20=$!
+run_case $B4 $n20 $n4 &
+p4=$!
+wait $p20; s20=$?
+wait $p4; s4=$?
+log "Bo20 Nk60 exit $s20 (t=$(last_t $B20)), Bo4 Nk60 exit $s4 (t=$(last_t $B4))"
+stop_watchers
+log "done"
+[ $s20 -eq 0 ] && [ $s4 -eq 0 ]

@@ -1,0 +1,67 @@
+#!/bin/bash
+#PBS -A nek-vf
+#PBS -q capacity
+#PBS -N Nk90Pair
+#PBS -l select=16
+#PBS -l place=scatter
+#PBS -l walltime=30:00:00
+#PBS -l filesystems=home:flare
+#PBS -k doe
+#PBS -j oe
+#PBS -m abe
+#PBS -M ben_li@berkeley.edu
+#PBS -V
+# Eo 0.25 and Eo 1 Nk90 branches (441,864 el each, the same mesh, md5 3e15fa2cf921), interpolated at
+# t = 20 from the POLARIS Nk60 parents and run to t = 26 (methodology: fine meshes branch from the
+# same Eo's Nk60 at t = 20). Ported from Polaris on 2026-11-28 (Ben: Eo 0.25 and Eo 1 may mix
+# clusters), because the Polaris jobs 7887340/7887341 asked for 8 GPUs on 4-GPU nodes and eagle
+# cannot hold 0.1-interval checkpoints. start.fld in each case dir is byte-identical (md5) to the
+# Polaris start-<study>-Nk60-t20.fld; case files are Polaris's (current udf 028d1f3f, the Eo's own
+# Re/We) plus pressureExtOrder = 2 and traceVelocity = 8 copied from the Nk60 parents' bubble.par.
+#
+# 8 nodes each = 96 ranks, 2.36M GLL points per rank; 360k steps at dt = 1.6667e-5, estimated
+# ~0.17 s/step -> ~19 h with checkpoint I/O. A first run interpolates (startFrom start.fld+int+u+p+s,
+# ldimt bumped by run_case); a resubmit after a walltime stop restarts from restart.fld instead.
+# Frames for every 0.1 unit (render-then-prune); kept checkpoints: the first (t = 20.1, with mesh
+# coordinates), the newest and t = 26.
+export BUBBLE_STOP_AT=$(($(date +%s) + 108000 - 300))
+source /lus/flare/projects/nek-vf/benl/answinter26/tools/eo-bundle-lib.sh
+C1=$A/Bo0.25-aurora/Nk90
+C2=$A/Bo1-aurora/Nk90
+log "job $PBS_JOBID"
+
+good_hosts
+n1=8
+n2=$(( ${#hosts[@]} - n1 ))
+[ $n2 -ge 6 ] || { log "only ${#hosts[@]} nodes passed the GPU check, too few"; exit 1; }
+log "Eo 0.25 Nk90 on $n1 nodes, Eo 1 Nk90 on $n2"
+
+for d in $C1 $C2; do
+    if grep -q '^startFrom *= *start.fld+int' $d/bubble.par; then
+        rm -f $d/.running $d/.claimed-elsewhere
+        [ -f $d/start.fld ] || { log "$d: start.fld missing"; exit 1; }
+        [ "$(md5sum < $d/bubble.udf | cut -c1-8)" = 028d1f3f ] || { log "$d: stale udf"; exit 1; }
+        log "$d: interpolated start from start.fld ($(stat -c %s $d/start.fld) B), $(grep -E 'static double (Re|We)' $d/case.hpp | tr -s ' ' | tr '\n' ' ')"
+    else
+        prepare $d || { log "prepare $d failed"; exit 1; }
+        log "$d: restart from $(readlink $d/restart.fld), data.csv t=$(last_t $d)"
+    fi
+done
+
+start_watcher $C1 "26" 60
+start_watcher $C2 "26" 60
+
+run_case $C1 0 $n1 &
+p1=$!
+run_case $C2 $n1 $n2 &
+p2=$!
+wait $p1; s1=$?
+wait $p2; s2=$?
+# a later resubmit must restart, not re-interpolate
+for d in $C1 $C2; do
+    compgen -G "$d/bubble0.f[0-9]*" > /dev/null && sed -i 's/^startFrom *= *start.fld+int.*/#startFrom = start.fld+int+u+p+s (first run done)/' $d/bubble.par
+done
+log "Eo 0.25 Nk90 exit $s1 (t=$(last_t $C1)), Eo 1 Nk90 exit $s2 (t=$(last_t $C2))"
+stop_watchers
+log "done"
+[ $s1 -eq 0 ] && [ $s2 -eq 0 ]
