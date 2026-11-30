@@ -28,6 +28,12 @@ $A/bubble-nekRS/gpu/common/prepare-restart.sh   <- a checkout of this repo
 $A/tools/venv                             <- python for the watcher's helpers
 ```
 
+Since 2026-11-30 the case folders themselves live in MoltenSaltReactors storage,
+`/lus/flare/projects/MoltenSaltReactors/benl/answinter26`, and `$A/Bo*-aurora` are symlinks to them
+(nek-vf's 2 TB was full). A login session opened before a group membership was granted lacks that
+group: run anything that touches those paths under `sg MoltenSaltReactors -c '...'`. Jobs get the
+group at start.
+
 ParaView comes from `/soft/visualization/paraview`: 5.13.2 for the statistics (it crashes rendering
 on the compute nodes) and 6.0.0 with OSMesa for the frames (through EGL it hangs on the GPUs).
 `NEKRS_HOME` in `eo-bundle-lib.sh` points at the nekRS-LS install the runs were built with.
@@ -80,7 +86,32 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
   checkpoint, `data*.csv` trimmed to the restart time) and starts again, up to `MAX_RETRY` times
   while more than `MIN_LEFT_S` of walltime is left. Only a hang is retried, not a crash.
 * The longest legitimate log silence is a checkpoint write: about 130 s for a 13.5 GB Eo 20 Nk60
-  file, so `STALL_S = 1200` leaves a wide margin.
+  file, so `STALL_S = 1200` leaves a wide margin. A branch mesh's interpolated start can be silent
+  much longer, so the branch jobs use `STALL_S = 3600`.
+* **Stripe the case folders before a run.** flare's default layout keeps a file's first 128 GB on a
+  single OST, which is why that 13.5 GB write took ~130 s; an Nk202 checkpoint is ~140 GB (Eo 4) to
+  ~416 GB (Eo 20). `lfs setstripe -c <count> -S 16M <case>` sets the layout new files (and new
+  `part<N>/` folders) inherit; the campaign's folders use 8 (Nk60, Nk90 pair) to 128 (Eo 20 Nk202).
+
+## Branch meshes
+
+A fine mesh (Nk90, Nk135, Nk202) starts from its Nk60 parent's state at t = 20, interpolated:
+
+```bash
+gpu/pid-mesh-sensitivity/aurora/fix-branch-par.py <study> <branch>...   # par and udf from the parent
+scripts/branch-start.sh build <parent case> <out>        # t = 20 checkpoint + coordinates -> start.fld
+scripts/branch-start.sh install <out> <branch case>...   # hard-links start.fld, writes data.csv
+```
+
+A branch's par must be its parent's except for `startFrom = start.fld+int+u+p+s`, `clsFromTls = 20`,
+`dt` and `interfaceWidthValue` (`fix-branch-par.py` rebuilds it that way; the Eo 4/20 branch folders
+staged on 11-24 had lost the parents' `pressureExtOrder = 1`). `branch-start.sh build` takes the
+parent's complete checkpoint at t = 20 from the root or any `part<N>/`, adds the coordinates of the
+first file of the same series (`scripts/add-coords.py`) and writes the parent's t = 20 `data.csv`
+row; it rebuilds the Eo 0.25 Nk90 start file byte-identically from the Polaris Nk60 files. The run
+itself is a prod job such as `gpu/pid-mesh-sensitivity/aurora/eo4-branches.pbs`: nodes in proportion
+to GLL points, a case without `start.fld` left out, resubmitted until every case reaches t = 26. Try
+a mesh that has never run in `debug-scaling` first (`test-nk202.pbs`).
 
 ## After a run
 

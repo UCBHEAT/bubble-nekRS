@@ -1,0 +1,85 @@
+#!/bin/bash
+#PBS -A MoltenSaltReactors
+#PBS -q prod
+#PBS -N Eo4Branches
+#PBS -l select=512
+#PBS -l place=scatter
+#PBS -l walltime=12:00:00
+#PBS -l filesystems=home:flare
+#PBS -k doe
+#PBS -j oe
+#PBS -m abe
+#PBS -M ben_li@berkeley.edu
+# Eo 4 Nk90 / Nk135 / Nk202 from the Eo 4 Nk60 parent's state at t = 20 (2026-11-30). Ben: run
+# Eo 4's branches in their own job as soon as the parent passes t = 20, rather than bundling Eo 4
+# and Eo 20 Nk202 (his 11-25 instruction, which the staged nk202-bundle.pbs followed).
+# Charged to MoltenSaltReactors; the case folders are in MoltenSaltReactors storage behind the
+# $A/Bo4-aurora symlink.
+#
+# prod routes 256-1024 nodes to `small` (12 h at most), so this job is resubmitted, unchanged, until
+# all three reach t = 26: prepare() moves each job's series to part<N>/ and arms restart.fld, a case
+# already at endTime is left out and its nodes go to the others. Each case's par was rebuilt from
+# the Nk60 parent's by tools/fix-branch-par.py (pressureExtOrder = 1, clsFromTls = 20,
+# startFrom = start.fld+int+u+p+s); start.fld and data.csv come from tools/branch-start.sh.
+#
+# Nodes go in proportion to GLL points, so every case has about the same points per rank:
+#   Nk202 6,182,991 el (2.12e9 points), dt 4.1667e-6, 1.44M steps for t = 20 -> 26
+#   Nk135 1,966,481 el (6.75e8),        dt 6.25e-6,   960k steps
+#   Nk90    632,949 el (2.17e8),        dt 1.6667e-5, 360k steps
+# At 512 nodes that is 360 / 115 / 37 nodes, ~0.49M points per rank.
+# No frame watcher: an Nk202 checkpoint is ~140 GB and too big to render on one node between
+# checkpoints. Every 0.1 checkpoint is kept (~12 TB for the three, in MoltenSaltReactors' ~47 TB)
+# and rendered afterwards.
+# STALL_S 3600: the interpolation onto Nk202 at start-up can sit silent for a long time.
+export BUBBLE_STOP_AT=$(($(date +%s) + 43200 - 900))
+export MAX_RETRY=4 STALL_S=3600 MIN_LEFT_S=3600
+source /lus/flare/projects/nek-vf/benl/answinter26/tools/eo-bundle-lib.sh
+S=$A/Bo4-aurora
+names=(Nk202 Nk135 Nk90)
+weight=(2120 675 217)          # 1e6 GLL points
+log "job $PBS_JOBID"
+
+# check_case <dir>: Eo 4's Re and We, and a start the run can use.
+check_case() {
+    local d=$1
+    grep -q 'static double Re = 654.6;' $d/case.hpp && grep -q 'static double We = 10.67;' $d/case.hpp \
+        || { log "$d: case.hpp is not Eo 4 (Re 654.6, We 10.67)"; return 1; }
+    grep -q '^pressureExtOrder = 1' $d/bubble.par || { log "$d: par lacks pressureExtOrder = 1"; return 1; }
+    if grep -q '^startFrom *= *start.fld+int' $d/bubble.par; then
+        [ -s $d/start.fld ] || { log "$d: no start.fld yet (parent not at t = 20?)"; return 1; }
+    fi
+    return 0
+}
+
+good_hosts
+run=() w=() tot=0
+for k in "${!names[@]}"; do
+    d=$S/${names[k]}
+    if reached_end $d; then log "$d reached t = 26, left out"; continue; fi
+    check_case $d || continue
+    prepare $d || { log "prepare $d failed, left out"; continue; }
+    run+=($d) w+=(${weight[k]}) tot=$((tot + weight[k]))
+done
+[ ${#run[@]} -gt 0 ] || { log "nothing to run"; exit 0; }
+
+# nodes in proportion to points; the largest case takes the rounding (and any failed nodes)
+n=${#hosts[@]} share=() used=0
+for k in "${!run[@]}"; do
+    share[k]=$(( (n * w[k] + tot / 2) / tot )); [ ${share[k]} -ge 1 ] || share[k]=1
+    used=$((used + share[k]))
+done
+share[0]=$((share[0] + n - used))
+first=0 pids=()
+for k in "${!run[@]}"; do
+    d=${run[k]}
+    log "$d on ${share[k]} nodes ($(( share[k] * ranks_per_node )) ranks): $(grep -E '^startFrom' $d/bubble.par) -> $(readlink $d/restart.fld 2>/dev/null || echo start.fld)  data.csv t=$(last_t $d)"
+    run_case $d $first ${share[k]} & pids+=($!)
+    first=$((first + share[k]))
+done
+st=0
+for k in "${!pids[@]}"; do
+    wait ${pids[k]} || st=1
+    log "${run[k]} exit status $(cat ${run[k]}/.status-$jobid 2>/dev/null), t=$(last_t ${run[k]})"
+done
+log "done"
+exit $st

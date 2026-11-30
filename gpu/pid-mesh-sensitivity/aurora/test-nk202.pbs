@@ -1,0 +1,29 @@
+#!/bin/bash
+#PBS -A MoltenSaltReactors
+#PBS -q debug-scaling
+#PBS -N nk202test
+#PBS -l select=256
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -l filesystems=home:flare
+#PBS -k doe
+#PBS -j oe
+#PBS -m n
+# Smoke and scaling test of the Eo 4 Nk202 mesh before its prod job (2026-11-30). The mesh has never
+# run: 6,182,991 elements, 2.12e9 GLL points. At 256 nodes (3,072 ranks, 0.69M points per rank),
+# does it partition, build, fit in GPU memory and step, and how long is a step? A scratch copy
+# (test-nk202/Nk202: the fixed Bo4-aurora/Nk202 case, from rest, numSteps = 2000) runs on the same
+# library as the production jobs.
+export BUBBLE_STOP_AT=$(($(date +%s) + 3600 - 240))
+export MAX_RETRY=0 STALL_S=1800 MIN_LEFT_S=0
+source /lus/flare/projects/nek-vf/benl/answinter26/tools/eo-bundle-lib.sh
+D=/lus/flare/projects/MoltenSaltReactors/benl/answinter26/test-nk202/Nk202
+log "job $PBS_JOBID"
+good_hosts
+log "running $D on ${#hosts[@]} nodes ($(( ${#hosts[@]} * ranks_per_node )) ranks)"
+run_case $D 0 ${#hosts[@]}
+s=$?
+log "run_case exit $s"
+grep -E "^step=.*elapsedStep=" $D/logfile-$jobid | tail -500 \
+    | awk -F'elapsedStep= ' '{split($2, a, "s"); s += a[1]; n++} END {if (n) print "mean of the last " n " steps: " s / n " s/step"}'
+exit $s
