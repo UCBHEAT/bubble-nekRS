@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""In-job checkpoint watcher for runs whose checkpoints live in a small quota
-(Aurora /home): render every completed checkpoint into an animation frame and a
-bubble-statistics row with animate.py (pvbatch), then delete the previous one,
-so each run keeps only
+"""In-job checkpoint watcher: render every completed checkpoint into an animation
+frame and a bubble-statistics row with animate.py (pvbatch), then delete the
+previous one, so each run keeps only
 
   * its first checkpoint (<case>0.f00000: the mesh coordinates the frames need),
   * its newest complete checkpoint (the restart point),
   * checkpoints at the WATCH_KEEP times (e.g. t = 20, the branch point).
 
-A checkpoint is deleted only once it has been rendered (or skipped) and a newer
-complete one exists. Guards keep the disk bounded if rendering falls behind:
+A checkpoint is complete when its size is the one its header implies (a write
+that hung or died leaves it short however long it then sits still). It is
+deleted only once its frame exists (or the guards below skipped it) and a newer
+complete one exists; a checkpoint whose render FAILED is kept, and after
+WATCH_FAIL_ALARM failures in a row <run>/.watch/RENDER_FAILING is written for the
+campaign monitor. Guards keep the disk bounded if rendering falls behind:
 more than WATCH_MAX_BACKLOG unrendered complete checkpoints in a run, or the
 watched runs holding more than WATCH_LIMIT_GB, and the oldest unrendered ones
 are skipped (their frames are lost, the run is not).
@@ -18,10 +21,10 @@ are skipped (their frames are lost, the run is not).
 
 Runs until <stop file> exists (the job script creates it when the cases end),
 then renders what is left (up to WATCH_FINAL_S), prunes, merges post.csv and
-encodes <run>/animation.mp4. Frames: <run>/frames/frame_<round(10 t)>.png;
+encodes <run>/animation.mp4; checkpoints still unrendered then are left in place
+for render-ckpts.sh. Frames: <run>/frames/frame_<round(10 t)>.png;
 statistics: <run>/post/post_<same>.csv (animate.py merge joins them).
 """
-import csv
 import glob
 import json
 import os
@@ -45,7 +48,6 @@ POST_PV = os.environ.get('WATCH_POST_PV', '/soft/visualization/paraview/v5.13.2'
 FRAME_PV = os.environ.get('WATCH_FRAME_PV', '/soft/visualization/paraview/v6.0.0')
 FRAME_ARGS = os.environ.get('WATCH_FRAME_ARGS', '--opengl-window-backend OSMesa')
 FRAME_ENV = os.environ.get('WATCH_FRAME_ENV', 'LIBGL_ALWAYS_SOFTWARE=1')
-TRIM_FIRST_GB = float(os.environ.get('WATCH_TRIM_FIRST_GB', '6'))
 # Home-wide guard on the real quota (Aurora /home is a 2-way FLR mirror, so a
 # file costs twice its size, and another job's watcher shares the quota): above
 # WATCH_HOME_GUARD_GB of the user's /home quota, skip all pending renders so only
@@ -69,9 +71,6 @@ def home_used_gb():
         used = None
     _quota_cache[:] = [now, used]
     return used
-ADD_COORDS = os.environ.get('ADD_COORDS_PY') or os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.environ.get('ANIMATE_PY', '')))), 'scripts', 'add-coords.py')
-PYBIN = os.environ.get('WATCH_PYTHON', '/lus/flare/projects/nek-vf/benl/answinter26/tools/venv/bin/python')
 PV = POST_PV
 ANIMATE = os.environ['ANIMATE_PY']
 FRAME_ONE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frame_one.py')
@@ -80,6 +79,7 @@ THREADS = os.environ.get('WATCH_THREADS', '4')
 MAX_PAR = int(os.environ.get('WATCH_MAX_PARALLEL', '3'))
 RENDER_TIMEOUT = int(os.environ.get('WATCH_RENDER_TIMEOUT', '2400'))
 FINAL_S = int(os.environ.get('WATCH_FINAL_S', '900'))
+FAIL_ALARM = int(os.environ.get('WATCH_FAIL_ALARM', '3'))
 FPS = os.environ.get('WATCH_FPS', '20')
 
 
@@ -90,6 +90,55 @@ def log(*a):
 def ckpt_time(path):
     with open(path, 'rb') as f:
         return float(f.read(132).split()[7])
+
+
+def expected_size(path):
+    """The size a complete single-file nekRS field file has, from its 132-byte header,
+    or None if the header cannot say (unreadable, multi-file, unknown field tag):
+    header and endian tag, the element ids, then for every field component the
+    values and a per-element min/max. Checked against every archived checkpoint
+    and the live Aurora ones (163 files, Nk12-Nk60, with and without X)."""
+    try:
+        with open(path, 'rb') as f:
+            h = f.read(132).split()
+        wdsz, nx, ny, nz, nel, nfiles = (int(h[1]), int(h[2]), int(h[3]), int(h[4]),
+                                         int(h[5]), int(h[10]))
+        tag = h[11].decode()
+    except (OSError, ValueError, IndexError, UnicodeDecodeError):
+        return None
+    if nfiles != 1 or not h[0].startswith(b'#std'):
+        return None
+    ncomp, i = 0, 0
+    while i < len(tag):
+        if tag[i] in 'XU':
+            ncomp, i = ncomp + 3, i + 1
+        elif tag[i] in 'PT':
+            ncomp, i = ncomp + 1, i + 1
+        elif tag[i] == 'S' and tag[i + 1:i + 3].isdigit():
+            ncomp, i = ncomp + int(tag[i + 1:i + 3]), i + 3
+        else:
+            return None
+    return 136 + 4 * nel + nel * ncomp * (nx * ny * nz * wdsz + 2 * wdsz)
+
+
+def cut_rows(text, tmax):
+    """A CSV's text as the frame charts need it (the same rules as clean_csv.py): no
+    partly written last line, one row per time (the last written, i.e. the segment
+    that continued after a restart), sorted, and no row after tmax."""
+    if not text.endswith('\n'):
+        text = text[:text.rfind('\n') + 1]
+    lines = text.splitlines(True)
+    if not lines:
+        return ''
+    rows = {}
+    for line in lines[1:]:
+        try:
+            t = float(line.split(',', 1)[0])
+        except ValueError:
+            continue
+        if t <= tmax + 1e-3:   # rows can lag the header time by a step (5.00005 vs 5.0)
+            rows[round(t, 4)] = line
+    return lines[0] + ''.join(rows[k] for k in sorted(rows))
 
 
 def label_of(run):
@@ -116,12 +165,25 @@ class Run:
         self.proc = None         # (Popen, key, file, t, stage index, started)
         self.label = label_of(self.path)
         self.stage = os.path.join(os.path.dirname(self.path), '.anim-' + os.path.basename(self.path))
+        self.fail_streak = 0
+        self.alarm = os.path.join(self.wdir, 'RENDER_FAILING')
         self.clean_parts()
+        self.parts_seen = self.parts()
 
     def save(self):
         tmp = self.state_file + '.tmp'
         json.dump(self.state, open(tmp, 'w'))
         os.replace(tmp, self.state_file)
+
+    def parts(self):
+        return sorted(glob.glob(os.path.join(self.path, 'part*')))
+
+    def framed(self, f):
+        try:
+            n = int(round(10 * ckpt_time(f)))
+        except (OSError, ValueError, IndexError):
+            return False
+        return os.path.exists(os.path.join(self.path, 'frames', 'frame_{:05d}.png'.format(n)))
 
     def files(self):
         fs = sorted(glob.glob(os.path.join(self.path, self.case + '0.f[0-9][0-9][0-9][0-9][0-9]')))
@@ -170,9 +232,11 @@ class Run:
                 log(self.label, 'removing earlier job checkpoint (frame exists)', f)
                 os.remove(f)
 
-    def complete(self, files):
-        """The complete checkpoints: a newer one exists, or the size has held
-        still across polls for STABLE_S."""
+    def complete(self, files, final=False):
+        """The complete checkpoints. With a readable header: exactly the size the
+        header implies, so a write that hung or died is never complete and the last
+        good checkpoint before it is never pruned for it. Otherwise the old rule: a
+        newer file exists, the size has held still for STABLE_S, or the job is over."""
         out = []
         now = time.time()
         for i, f in enumerate(files):
@@ -181,22 +245,24 @@ class Run:
             except OSError:
                 continue
             k = self.key(f)
-            if i < len(files) - 1:
+            exp = expected_size(f)
+            if exp is not None:
+                if st.st_size == exp:
+                    out.append(f)
+            elif final or i < len(files) - 1:
                 out.append(f)
             elif self.sizes.get(k) == st.st_size and now - st.st_mtime >= STABLE_S:
                 out.append(f)
             self.sizes[k] = st.st_size
         return out
 
-    def snapshot_csv(self, name):
-        """Copy of a data file without a partly written last line."""
-        src = os.path.join(self.path, name)
-        with open(src) as f:
+    def snapshot_csv(self, name, tmax):
+        """Copy of a data file cut at the frame's own time (cut_rows), so a frame
+        rendered late still charts only the history up to it."""
+        with open(os.path.join(self.path, name)) as f:
             text = f.read()
-        if not text.endswith('\n'):
-            text = text[:text.rfind('\n') + 1]
         with open(os.path.join(self.stage, name), 'w') as f:
-            f.write(text)
+            f.write(cut_rows(text, tmax))
 
     def start_render(self, f, files):
         t = ckpt_time(f)
@@ -205,15 +271,22 @@ class Run:
         os.makedirs(self.stage)
         shutil.copy(os.path.join(self.path, self.case + '.par'), self.stage)
         for name in [os.path.basename(p) for p in glob.glob(os.path.join(self.path, 'data*.csv'))]:
-            self.snapshot_csv(name)
+            self.snapshot_csv(name, t)
         # frames() charts the rise velocity from <stage>/post.csv and fails without it: seed the
         # stage with this run's earlier statistics rows, and merge them with the new row (below)
         # after the post step, so each frame carries the history up to its own time.
         os.makedirs(os.path.join(self.stage, 'post'))
+        # Only rows from before this checkpoint (its own row comes from the post step).
         for p in glob.glob(os.path.join(self.path, 'post', 'post_*.csv')):
-            shutil.copy(p, os.path.join(self.stage, 'post', 'post_r' + os.path.basename(p)[5:]))
+            with open(p) as fh:
+                text = fh.read()
+            if cut_rows(text, t - 0.01).count('\n') > 1:
+                shutil.copy(p, os.path.join(self.stage, 'post', 'post_r' + os.path.basename(p)[5:]))
         if os.path.exists(os.path.join(self.path, 'post.csv')):   # rows of earlier jobs
-            shutil.copy(os.path.join(self.path, 'post.csv'), os.path.join(self.stage, 'post', 'post_prev.csv'))
+            with open(os.path.join(self.path, 'post.csv')) as fh:
+                text = cut_rows(fh.read(), t - 0.01)
+            with open(os.path.join(self.stage, 'post', 'post_prev.csv'), 'w') as fh:
+                fh.write(text)
         os.symlink(first, os.path.join(self.stage, self.case + '0.f00000'))
         idx = 0
         if f != first:
@@ -260,6 +333,17 @@ class Run:
             shutil.move(row, os.path.join(self.path, 'post', 'post_{:05d}.csv'.format(n)))
         self.state[k] = 'done' if ok else 'failed'
         self.save()
+        if ok:
+            self.fail_streak = 0
+            if os.path.exists(self.alarm):
+                os.remove(self.alarm)
+        else:
+            self.fail_streak += 1
+            if self.fail_streak >= FAIL_ALARM:
+                with open(self.alarm, 'w') as fh:
+                    fh.write('{} {} renders failed in a row, last {} t={:.4f} ({}); failed checkpoints are '
+                             'kept: see .watch/render.log, then render-ckpts.sh\n'.format(
+                                 time.strftime('%m-%d %H:%M:%S'), self.fail_streak, os.path.basename(f), t, rc))
         log(self.label, os.path.basename(f), 't={:.4f}'.format(t),
             'rendered in {:.0f} s'.format(time.time() - t0) if ok else 'RENDER FAILED ({})'.format(rc))
         self.proc = None
@@ -269,27 +353,28 @@ class Run:
         return sum(os.path.getsize(f) for f in glob.glob(os.path.join(self.path, '**', self.case + '0.f*'),
                                                          recursive=True) if not os.path.islink(f))
 
-    def trim_first(self):
-        """Not implemented: add-coords.py only ADDS coordinates (it asserts the
-        source has none), so it cannot produce a coordinates-only first
-        checkpoint, and a run's f00000 costs ~13.5 GB for Eo = 20 Nk60. Left off:
-        the watcher stays within WATCH_LIMIT_GB without it."""
-        return
-
-    def step(self, can_start, over_limit, final=False):
+    def step(self, can_start, over_limit, final=False, wrap=False):
+        """One poll. wrap=True is the job's last call: prune, but never skip (the
+        checkpoints still unrendered stay for render-ckpts.sh)."""
         if self.proc and not self.finish_render():
             busy = True
         else:
             busy = False
+        parts = self.parts()
+        if parts != self.parts_seen:   # a watchdog restart moved a series to part<N>
+            self.clean_parts()
+            self.parts_seen = parts
         files = self.files()
         if not files:
             return busy
-        done = self.complete(files) if not final else [f for f in files if os.path.exists(f)]
+        done = self.complete(files, final)
         pending = [f for f in done if self.key(f) not in self.state]
         if self.proc:
             pending = [f for f in pending if f != self.proc[2]]
-        # Guards: skip the oldest unrendered checkpoints (never the first file).
-        while len(pending) > (1 if over_limit else MAX_BACKLOG):
+        # Guards: skip the oldest unrendered checkpoints (never the first file). Not
+        # once the job is over: nothing new is written, and what is left stays for
+        # render-ckpts.sh.
+        while not (final or wrap) and len(pending) > (1 if over_limit else MAX_BACKLOG):
             f = pending.pop(0) if pending[0] != files[0] else pending.pop(1)
             self.state[self.key(f)] = 'skipped'
             log(self.label, os.path.basename(f), 'SKIPPED (backlog {}{})'.format(
@@ -303,15 +388,21 @@ class Run:
             except Exception as e:  # e.g. the file vanished
                 self.state[self.key(f)] = 'failed'
                 log(self.label, os.path.basename(f), 'render not started:', e)
-        # Prune: everything rendered/skipped but the first, the newest complete
-        # and the KEEP times.
+        # Prune: everything whose frame exists, or that a guard skipped, but the
+        # first, the newest complete and the KEEP times. A FAILED render keeps its
+        # checkpoint (a renderer broken for every file must not turn this back into
+        # an unconditional pruner).
         newest = done[-1] if done else None
         for f in files[1:]:
-            if f == newest or (self.proc and f == self.proc[2]):
+            if f == newest or (self.proc and f == self.proc[2]) or self.keep_time(f):
                 continue
-            if self.state.get(self.key(f)) in ('done', 'failed', 'skipped') and not self.keep_time(f):
+            st = self.state.get(self.key(f))
+            if (st == 'done' and self.framed(f)) or st == 'skipped':
                 os.remove(f)
                 log(self.label, 'deleted', os.path.basename(f))
+        if wrap and pending:
+            log(self.label, '{} complete checkpoint(s) left unrendered for render-ckpts.sh: {}'.format(
+                len(pending), ' '.join(os.path.basename(f) for f in pending)))
         return busy or bool(pending)
 
     def wrap_up(self):
@@ -365,7 +456,7 @@ def main():
                 try:
                     if r.proc:
                         r.finish_render(force=True)
-                    r.step(lambda: False, True, final)   # mark the rest skipped and prune
+                    r.step(lambda: False, False, final, wrap=True)   # prune; leave the rest
                     r.wrap_up()
                 except Exception as e:
                     log(r.label, 'wrap-up error:', repr(e))

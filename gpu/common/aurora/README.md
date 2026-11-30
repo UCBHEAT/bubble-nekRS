@@ -51,14 +51,27 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
 
 ## Rules
 
+* **A checkpoint is complete when its size is the one its header implies** (header and endian tag,
+  element ids, then for every field component the values and a per-element min/max; checked against
+  163 real files). A write that hung or died leaves a short file however long it then sits still, so
+  the watcher never renders or counts it, and `prepare-restart.sh` moves it aside as
+  `<file>.incomplete` and restarts from the newest complete one.
 * **Checkpoints are deleted only by the watcher, and only after their frame exists.** Kept: the run's
-  first checkpoint (the mesh coordinates every frame needs), the newest (the restart point) and the
-  `WATCH_KEEP` times. In earlier jobs' `part<N>/` a checkpoint goes only if its frame exists; the
-  part's coordinates file stays while anything in the part does. For small checkpoints pass every
-  0.1 time as `WATCH_KEEP` to keep them all (`bo4nk27-r20.pbs`).
-* If rendering falls behind (more than `WATCH_MAX_BACKLOG` unrendered, or the watched case's checkpoints over
-  `WATCH_LIMIT_GB`), the oldest unrendered checkpoints are skipped: their frames are lost, the run is
-  not.
+  first checkpoint (the mesh coordinates every frame needs), the newest complete one (the restart
+  point) and the `WATCH_KEEP` times. In earlier jobs' `part<N>/` (also ones a watchdog restart
+  creates mid-job) a checkpoint goes only if its frame exists; the part's coordinates file stays
+  while anything in the part does. For small checkpoints pass every 0.1 time as `WATCH_KEEP` to keep
+  them all (`bo4nk27-r20.pbs`).
+* **A failed render keeps its checkpoint.** After `WATCH_FAIL_ALARM` (3) failures in a row the
+  watcher writes `<case>/.watch/RENDER_FAILING`, which the campaign monitor reports; render the
+  kept checkpoints later with `render-ckpts.sh`.
+* While the run is going, if rendering falls behind (more than `WATCH_MAX_BACKLOG` unrendered, or the
+  watched case's checkpoints over `WATCH_LIMIT_GB`), the oldest unrendered checkpoints are skipped:
+  their frames are lost, the run is not. Once the job's stop file appears nothing more is skipped:
+  the watcher renders for up to `WATCH_FINAL_S` and leaves the rest in place for `render-ckpts.sh`.
+* Every frame charts only the history up to its own time (the CSVs are cut at the checkpoint's time
+  in the in-job stage too), and the time axes start where the run's `data.csv` starts (0 from rest,
+  20 for a fine mesh branched from its Nk60 parent).
 * Frames are `frames/frame_<round(10 t)>.png`, statistics `post/post_<same>.csv`, merged into
   `post.csv`; a full t = 0.1-26.0 series is 260 frames.
 * **Stall watchdog.** A log silent for `STALL_S` means a hung run (three silent mid-step hangs so far,
