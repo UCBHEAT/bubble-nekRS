@@ -110,11 +110,14 @@ stop_watchers() {
     done
 }
 
-build() {   # build <case> <ranks>: precompile for <ranks>, retried once
+# build <case> <ranks>: precompile for <ranks>, retried once. Each attempt is capped at BUILD_S
+# (default 30 min): on two nodes a failed build's MPI_Abort can leave mpiexec hanging instead of
+# exiting (test job 21129, 2026-12-01, sat out its 2 h limit that way).
+build() {
     local casename=$1 n=$2 attempt status=1
     for attempt in 1 2; do
         log "precompilation"
-        NEKRS_JITC_NTHREADS=$jitc_nthreads "${mpi[@]}" -n $n $bin --setup $casename --backend CUDA --build-only $n
+        NEKRS_JITC_NTHREADS=$jitc_nthreads timeout ${BUILD_S:-1800} "${mpi[@]}" -n $n $bin --setup $casename --backend CUDA --build-only $n
         status=$?
         [ $status -ne 0 ] || break
     done

@@ -6,8 +6,9 @@
 # tcp and verbs, see set_mpi in gpu/common/arco/eo-arco-lib.sh):
 #   1. tools/mpitest: rank placement, GPUs seen, cross-node ping-pong and allreduce (3 min cap);
 #   2. nekRS from the case's newest complete checkpoint, in a scratch copy of the case
-#      ($R/test-2node/<name>: case files copied, mesh and checkpoint hard-linked, checkpoints off),
-#      stopped after step $STEPS; s/step = elapsedStepSum difference over steps 401-$STEPS.
+#      ($R/test-2node/run-<job>/<name>: case files and the study's common/ copied, mesh and
+#      checkpoint hard-linked, checkpoints off), stopped after step $STEPS; s/step =
+#      elapsedStepSum difference over steps 401-$STEPS.
 # The verdict ($R/test-2node/verdict-<job>: "<transport> <s/step>", the faster one, or "none")
 # is what handover.sh reads. With the one-node rate r1 (Eo 20 Nk60: 0.553 s/step over the same
 # steps), 2 x 8 GPUs should take about r1 / 2 + (r - r1).
@@ -26,7 +27,7 @@ source /ibmstor/scratch/libenj/answinter26/tools/eo-arco-lib.sh
 STEPS=${STEPS:-1200}
 SRC=${SRC:-$R/Bo20-aurora/Nk60}
 name=$(basename $(dirname $SRC) | sed 's/-.*//')-$(basename $SRC)
-T=$R/test-2node/$name
+T=$R/test-2node/run-$jobid/$name   # one folder per test job: nothing of an earlier test is touched
 V=$R/test-2node/verdict-$jobid
 ppn=$SLURM_GPUS_ON_NODE
 n=$(( ppn * nodes ))
@@ -47,8 +48,10 @@ expected_size() {   # same rule as gpu/common/prepare-restart.sh
 }
 
 # The scratch copy. The checkpoint is hard-linked, not symlinked: the case's own frame watcher may
-# delete the original name while the test reads it.
+# delete the original name while the test reads it. bubble.udf includes ../common/pid.hpp, so the
+# study's common/ goes beside the copy (job 21129 failed to build without it).
 mkdir -p $T && cd $T || exit 1
+cp -r $(dirname $SRC)/common $(dirname $T)/ || { log "no $(dirname $SRC)/common"; echo none > $V; exit 1; }
 for f in bubble.par bubble.udf bubble.oudf bubble.usr case.hpp customhooks.hpp util.hpp bubble.nek5000; do
     [ -f $SRC/$f ] && cp $SRC/$f .
 done
