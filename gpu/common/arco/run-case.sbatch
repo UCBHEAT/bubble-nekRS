@@ -15,6 +15,20 @@ source /ibmstor/scratch/libenj/answinter26/tools/eo-arco-lib.sh
 n=$(( SLURM_GPUS_ON_NODE * nodes ))
 log "job $jobid on $SLURM_JOB_NODELIST: $CASE, $nodes node(s) x $SLURM_GPUS_ON_NODE GPUs, CPUs here $cpus${ARCO_MPI:+, ARCO_MPI=$ARCO_MPI}"
 nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader
+# Several nodes: check the launch across them first (tools/mpitest, 3 min cap). If it fails, this
+# job resubmits the case on one node (held until this job ends) and exits, so the case is never
+# left without a job (2026-12-01: job 21456 failed to start on 2 nodes and the case sat idle).
+if [ $nodes -gt 1 ]; then
+    mkdir -p $CASE/.watch
+    if timeout 180 "${mpi[@]}" -n $n $R/tools/mpitest > $CASE/.watch/mpitest-$jobid.log 2>&1 \
+        && grep -q 'MPITEST OK' $CASE/.watch/mpitest-$jobid.log; then
+        log "mpitest across $nodes nodes OK"
+    else
+        log "mpitest across $nodes nodes FAILED (see $CASE/.watch/mpitest-$jobid.log): resubmitting on one node"
+        (cd $R && DEPEND=afterany:$jobid $R/tools/submit-arco.sh ${CASE#$R/} $SLURM_GPUS_ON_NODE $(( WALL_S / 3600 )) "$KEEP")
+        exit 3
+    fi
+fi
 prepare $CASE || { log "prepare $CASE failed"; exit 1; }
 log "$CASE: $(grep -E '^startFrom' $CASE/bubble.par) -> $(readlink $CASE/restart.fld)  data.csv t=$(last_t $CASE)"
 if [ "$KEEP" = all ]; then

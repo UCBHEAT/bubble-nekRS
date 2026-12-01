@@ -64,17 +64,23 @@ frame) takes ~70 s and ~20 GB on the login node.
   nodes reach each other only over InfiniBand: 4x NDR per node (mlx5_0-3), with IP over IB on
   ibs1/ibs2/ibs5/ibs7 (10.48.40.0/21). Their Ethernet port (eno1np0, 172.16.1.x) does not route
   between nodes, which is why an earlier default multi-node launch failed with "No route to host".
-  `set_mpi` therefore keeps the launcher on ibs1 and places 8 ranks per node, with `ARCO_MPI`
-  choosing the transport between ranks: `tcp` (ob1, TCP over ibs1; the default) or `verbs` (cm +
-  libfabric `verbs;ofi_rxm`). Between two compute nodes libfabric's `fi_pingpong` measured 37 us
-  (tcp) and 14 us (verbs) per 8 KB round trip (2026-11-30). On the login node the verbs MTL timed out
-  connecting even at 2 ranks. nekRS stages MPI through host memory here (`NEKRS_GPU_MPI = 0` in
-  nekrs.conf). `test-2node.sbatch` measures what a second node is worth for a case before
-  `handover.sh` moves it.
+  `set_mpi` therefore keeps the launcher on one IB interface, `ARCO_IF` (default ibs2), and places 8
+  ranks per node, with `ARCO_MPI` choosing the transport between ranks: `tcp` (ob1, TCP over
+  `ARCO_IF`; the default) or `verbs` (cm + libfabric `verbs;ofi_rxm`). It must be ibs2: the four
+  interfaces share one subnet and the kernel sends everything for it out of the lowest-metric route,
+  ibs2, so a connection bound to another interface gets its replies on another rail. With ibs1 some
+  node pairs worked and others could not start the second node's daemon (job 21456); with ibs2 the
+  failing pair works. `run-case.sbatch` runs `mpitest` across the nodes before a multi-node run and,
+  if it fails, resubmits the case on one node. nekRS over verbs hung (test job 21442), and on the
+  login node the verbs MTL timed out connecting even at 2 ranks: use tcp. nekRS stages MPI through
+  host memory here (`NEKRS_GPU_MPI = 0` in nekrs.conf). `test-2node.sbatch` measures what a second
+  node is worth for a case before `handover.sh` moves it: Eo 20 Nk60 ran 0.622 s/step on 2 x 4 GPUs
+  against 0.553 on one node of 8 (job 21442).
 * **Scratch has room** (`/ibmstor/scratch`, ~900 TB free), so `submit-arco.sh` keeps every 0.1
   checkpoint by default (`keep = all`): frames are rendered in the job, nothing is pruned.
 * The login node is reached only through the WSL control master, never by a fresh login (SecurID;
   repeated BatchMode attempts got the campaign's hosts IP-banned at INL in 2026-11).
 * Measured on 8 H200s: Eo 0.25 Nk60 (154,652 elements, 53M GLL points) at 0.178 s/step, Eo 4
   Nk60 (212,064 elements, 73M points, job 21000) at 0.24 s/step and Eo 20 Nk60 (596,848 elements,
-  205M points, job 21027) at 0.55 s/step.
+  205M points, job 21027) at 0.55 s/step. On 16 H200s over two nodes (tcp, ibs2) Eo 20 Nk60 runs at
+  0.398 s/step (job 21466, steps 401-1200), 1.39x one node, and initialises in 428 s instead of 930.

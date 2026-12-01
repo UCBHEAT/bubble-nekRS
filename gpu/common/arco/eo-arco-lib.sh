@@ -37,10 +37,17 @@ log() { echo "$(date '+%m-%d %H:%M:%S') $*"; }
 # Several nodes: the compute nodes reach each other only over InfiniBand (4x NDR per node, mlx5_0-3,
 # IP over IB as ibs1/ibs2/ibs5/ibs7 on 10.48.40.0/21). Their Ethernet port (eno1np0, 172.16.1.x)
 # does not route between nodes, which is why a default multi-node launch failed in 2026-11 with
-# "No route to host". So the launcher's own traffic (PRRTE) goes over ibs1, ranks are placed
-# <ranks per node> per node, and ARCO_MPI picks the transport between ranks:
-#   tcp    ob1: shared memory within a node, TCP over ibs1 between nodes (the default);
-#   verbs  cm + libfabric verbs;ofi_rxm, native InfiniBand for every message.
+# "No route to host". So the launcher's own traffic (PRRTE) goes over one IB interface, ARCO_IF
+# (default ibs2), ranks are placed <ranks per node> per node, and ARCO_MPI picks the transport
+# between ranks:
+#   tcp    ob1: shared memory within a node, TCP over ARCO_IF between nodes (the default);
+#   verbs  cm + libfabric verbs;ofi_rxm, native InfiniBand for every message (hangs in nekRS:
+#          test job 21442).
+# Why ibs2: the four interfaces share one subnet, and the kernel sends everything for it out of the
+# lowest-metric route, ibs2 on the nodes checked (c08, c16). Bound to another interface, a connection
+# arrives on that rail but its replies leave on ibs2, which works for some node pairs and not others:
+# with ibs1, c05+c09 and c08+c18 worked, c08+c16, c06+c08 and c06+c16 did not (job 21456 failed to
+# start its second node's daemon); with ibs2, c08+c16 works (diagnostic job 21464).
 # nekRS stages its MPI traffic through host memory here (NEKRS_GPU_MPI = 0 in nekrs.conf), so
 # neither needs a GPU-aware transport. tools/mpitest checks a launch in a minute.
 set_mpi() {
@@ -49,9 +56,10 @@ set_mpi() {
         mpi=(mpiexec --use-hwthread-cpus --oversubscribe --bind-to none --mca pml ob1 --mca btl self,vader --mca mtl ^ofi -x OMP_NUM_THREADS=1)
         return 0
     fi
-    mpi=(mpiexec --use-hwthread-cpus --bind-to none --map-by ppr:$ppn:node:OVERSUBSCRIBE --prtemca oob_tcp_if_include ibs1 -x OMP_NUM_THREADS=1)
+    local ifc=${ARCO_IF:-ibs2}
+    mpi=(mpiexec --use-hwthread-cpus --bind-to none --map-by ppr:$ppn:node:OVERSUBSCRIBE --prtemca oob_tcp_if_include $ifc -x OMP_NUM_THREADS=1)
     case ${ARCO_MPI:-tcp} in
-        tcp) mpi+=(--mca pml ob1 --mca btl self,vader,tcp --mca mtl ^ofi --mca btl_tcp_if_include ibs1) ;;
+        tcp) mpi+=(--mca pml ob1 --mca btl self,vader,tcp --mca mtl ^ofi --mca btl_tcp_if_include $ifc) ;;
         verbs) mpi+=(--mca pml cm --mca mtl ofi --mca mtl_ofi_provider_include "verbs;ofi_rxm" -x "FI_PROVIDER=verbs;ofi_rxm") ;;
         *) log "set_mpi: unknown ARCO_MPI '$ARCO_MPI'"; return 1 ;;
     esac
