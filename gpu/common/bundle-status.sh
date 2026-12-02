@@ -27,7 +27,7 @@ fi
 study=$1
 shift
 jobs=("$@")
-errpat='ERROR|Abort|exit status|Segmentation fault|hipError|cudaError|out of memory|srun: error|Unreasonable|[^a-z]nan[^a-z]|NaN'
+errpat='ERROR|Abort|exit status|Segmentation fault|hipError|cudaError|UR_RESULT_ERROR|ZE_RESULT_ERROR|sycl::exception|out of memory|srun: error|Unreasonable|[^a-z]nan[^a-z]|NaN'
 
 jobstate() {
     local s=""

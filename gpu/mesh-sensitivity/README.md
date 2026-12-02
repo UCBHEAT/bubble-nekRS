@@ -140,7 +140,7 @@ QUEUE=debug PROJ_ID=nek-vf nrsqsub_polaris bubble3d.par 1 1:00
 * `submit-animate.sh` and `animate.py`: animation.mp4 and post.csv (centroid,
   velocities, interface area, shape) from the checkpoints, with ParaView on a
   compute node.
-* `scripts/add-coords.py` (top level of the repository): makes a checkpoint
+* `../common/add-coords.py`: makes a checkpoint
   self-contained (nekRS writes the mesh coordinates only into each job's first
   checkpoint), so it can seed a run on another mesh with
   `startFrom = <file>+int`.
