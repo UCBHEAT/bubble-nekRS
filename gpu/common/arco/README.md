@@ -1,42 +1,43 @@
 # arco job tooling
 
-The Aurora job library (`../aurora/`) for arco (INL HPC: Slurm, 20 nodes of 8 H200 GPUs (144 GB)
-and 64 CPUs, OpenMPI). Same functions and rules as on Aurora: restart from the newest complete
-checkpoint (size from its header), stall watchdog, in-job frame watcher (`../aurora/watch/`),
-`render-ckpts.sh` for anything left without a frame.
+The Aurora job library (`../aurora/`) adapted for arco (INL HPC: Slurm, 20 nodes of 8 H200 GPUs
+(144 GB) and 64 CPUs, OpenMPI). Same functions and rules as on Aurora: restart from the newest
+complete checkpoint (size from its header), stall watchdog, shared in-job frame watcher
+(`../watch/`), and `../render-ckpts.sh` for anything left without a frame.
 
 | File | Does |
 |---|---|
 | `eo-arco-lib.sh` | environment (modules, nekRS-LS a48ee9fc5), ParaView set-up, `prepare`, `start_watcher`, `run_case` with the watchdog |
 | `run-case.sbatch` | one case on one or two nodes: prepare, watcher, run, wrap up |
 | `submit-arco.sh` | `submit-arco.sh <case> <gpus> <hours> [keep]`: (re)submits a case, refuses one with a live job |
-| `render-arco.sh` | `../aurora/render-ckpts.sh` with the arco ParaView set-up, on the login node or in a 1-GPU job |
+| `render-ckpts.sh` | wraps `../render-ckpts.sh` with the arco ParaView set-up, on the login node or in a 1-GPU job |
 | `stop-at.sh` | `stop-at.sh <case> <job> <t>`: cancels a job once the case has a complete checkpoint at t and its frame (login node) |
-| `handover.sh` | moves a running case onto two nodes after a passing `test-2node.sbatch`, falling back to one node (login node) |
 | `mpitest.c` | a one-minute check of a (multi-node) launch: placement, GPUs, cross-node ping-pong, allreduce |
 
 ## Deployment
 
-```
-R=/ibmstor/scratch/libenj/answinter26
-$R/tools/   eo-arco-lib.sh run-case.sbatch submit-arco.sh render-arco.sh      <- this directory
-            stop-at.sh handover.sh mpitest (mpicc, see mpitest.c)
-            test-2node.sbatch (../../pid-mesh-sensitivity/arco/)
-            prepare-restart.sh (../)  render-ckpts.sh clean_csv.py (../aurora/)
-            branch-start.sh add-coords.py (scripts/)
-$R/watch/   ckpt_watch.py run_watch.sh frame_one.py animate_ms.py              <- ../aurora/watch/
-/ibmstor/scratch/libenj/opt/
-    ParaView-5.13.3-osmesa-MPI-Linux-Python3.10-x86_64   statistics (pvbatch post, pvpython merge)
-    ParaView-6.0.1-MPI-Linux-Python3.12-x86_64           frames (--opengl-window-backend OSMesa)
-    xlibs/usr/lib64     X11 client libraries (see below)
-    ffmpeg -> ffmpeg-7.0.2-amd64-static (johnvansickle.com static build; bin/ holds links)
-    pyenv               uv venv with numpy, for add-coords.py (arco's python3 has none)
-```
+On arco (`R=/ibmstor/scratch/libenj/answinter26`), keep a checkout at `$R/bubble-nekRS` (providing
+`gpu/common/` and `gpu/common/watch/`, used directly by `render-ckpts.sh`), or deploy flat copies into
+`$R/tools/` and `$R/watch/`:
+
+* `$R/tools/`: `eo-arco-lib.sh`, `run-case.sbatch`, `submit-arco.sh`, `render-ckpts.sh`,
+  `stop-at.sh`, and `mpitest` (compiled with `mpicc` from `mpitest.c`), plus `prepare-restart.sh`,
+  `branch-start.sh`, and `add-coords.py` from `gpu/common/`.
+* `$R/watch/`: `ckpt_watch.py`, `run_watch.sh`, `frame_one.py`, and `animate.py` from
+  `gpu/common/watch/`.
+* `/ibmstor/scratch/libenj/opt/`:
+  * `ParaView-5.13.3-osmesa-MPI-Linux-Python3.10-x86_64` — statistics (`pvbatch post`, `pvpython merge`)
+  * `ParaView-6.0.1-MPI-Linux-Python3.12-x86_64` — frames (`--opengl-window-backend OSMesa`)
+  * `xlibs/usr/lib64` — X11 client libraries (see below)
+  * `ffmpeg -> ffmpeg-7.0.2-amd64-static` — johnvansickle.com static build (`bin/` holds links)
+  * `pyenv` — uv venv with numpy, for `add-coords.py` (arco's system python3 has none)
 
 **ParaView on arco.** Both builds are the paraview.org binaries (`curl` works from the login node).
-Neither starts as shipped: they link `libX11`, `libXcursor`, `libXfixes`, `libXrender` (and Mesa's
-`libGL` needs `libXext` and more), which arco does not install. They come from the Rocky 10 RPMs,
-unpacked without root:
+The 5.13/6.0 split was inherited from Aurora (where 5.13.2 segfaults rendering on compute nodes
+and 6.0.0 hangs on GPUs through EGL); both builds on arco include OSMesa, and 5.13.3 for `post` /
+6.0.1 for `frames` is kept until single-version rendering is tested there. Neither starts as shipped:
+they link `libX11`, `libXcursor`, `libXfixes`, `libXrender` (and Mesa's `libGL` needs `libXext` and
+more), which arco does not install. They come from the Rocky 10 RPMs, unpacked without root:
 
 ```bash
 cd /ibmstor/scratch/libenj/opt/xlibs/rpms
@@ -57,7 +58,10 @@ frame) takes ~70 s and ~20 GB on the login node.
   **16 GPUs** in all, whatever the job count; 7 days per job.
 * **One case per node** (or two nodes per case). Cases sharing a node contend for its 64 CPUs
   (three Eo 0.25 cases on one node ran 4x slower each), so `submit-arco.sh` asks for 8 CPUs per GPU:
-  all 64 for 8 GPUs. The watcher renders on the last 16 of them (on the first node).
+  all 64 for 8 GPUs. `eo-arco-lib.sh` reads Slurm's cgroup-assigned CPU list on the first node via
+  `taskset -cp $$` and pins the watcher's rendering (`WATCH_CORES`) to the last 16 of those
+  assigned CPU IDs, so it never steps outside Slurm's allocation even on `< 8` GPU jobs (nekRS
+  itself runs 8 MPI ranks with `OMP_NUM_THREADS=1` and `--bind-to none`, leaving ~56 cores idle).
 * **MPI.** On one node the launch is the one every arco run before 2026-12 used: OpenMPI, shared
   memory only (`--mca pml ob1 --mca btl self,vader --mca mtl ^ofi`), no binding. The default OFI MTL
   deadlocks at 4+ ranks. A case can span whole nodes (`submit-arco.sh <case> 16 ...`). The compute
@@ -73,8 +77,7 @@ frame) takes ~70 s and ~20 GB on the login node.
   failing pair works. `run-case.sbatch` runs `mpitest` across the nodes before a multi-node run and,
   if it fails, resubmits the case on one node. nekRS over verbs hung (test job 21442), and on the
   login node the verbs MTL timed out connecting even at 2 ranks: use tcp. nekRS stages MPI through
-  host memory here (`NEKRS_GPU_MPI = 0` in nekrs.conf). `test-2node.sbatch` measures what a second
-  node is worth for a case before `handover.sh` moves it: Eo 20 Nk60 ran 0.622 s/step on 2 x 4 GPUs
+  host memory here (`NEKRS_GPU_MPI = 0` in nekrs.conf). Eo 20 Nk60 ran 0.622 s/step on 2 x 4 GPUs
   against 0.553 on one node of 8 (job 21442).
 * **Scratch has room** (`/ibmstor/scratch`, ~900 TB free), so `submit-arco.sh` keeps every 0.1
   checkpoint by default (`keep = all`): frames are rendered in the job, nothing is pruned.

@@ -2,7 +2,7 @@
 # local-render.sh <archive case dir> [max] : render frames/frame_<round(10t)>.png on this laptop for
 # every checkpoint in <archive case dir>/checkpoints that has no frame yet (D:\eo-study-results).
 # Same chain as the in-job watcher and render-ckpts.sh: a two-file stage (the series'
-# coordinates file + the checkpoint), post -> merge -> frame with animate_ms.py, renderer t checked
+# coordinates file + the checkpoint), post -> merge -> frame with watch/animate.py, renderer t checked
 # against the header. The archive's checkpoints/ is flat, so each checkpoint is paired with a
 # coordinates (X...) file that has the SAME element-id map (byte-identical id block); one without
 # any such file is reported and skipped.
@@ -11,7 +11,9 @@
 set -u
 C=$(readlink -f "$1"); MAX=${2:-100000}
 HERE=$(dirname "$(readlink -f "$0")")
-ANIM=$HERE/animate_ms.py ONE=$HERE/frame_one.py
+W=${WATCH_DIR:-$HERE/watch}
+[ -d "$W" ] || W=$HERE
+ANIM=${ANIMATE_PY:-$W/animate.py} ONE=$W/frame_one.py CUT=$W/ckpt_watch.py
 PV=$HOME/.local/paraview-5.13.2/bin
 MEM=${MEM:-8G}
 cl=$(basename "$(dirname "$C")"); case=$(basename "$C")          # arco, Bo1-Nk27
@@ -51,12 +53,16 @@ for line in "${files[@]}"; do
     cp "$C/bubble.par" "$S/"
     # Charts carry the history up to this frame's time only (as in-job frames do): data rows up
     # to t, statistics rows of EARLIER frames (the post step adds this frame's own row).
-    for c in "$C"/data*.csv; do case $c in *-smoke.csv) continue;; esac; python3 "$HERE/clean_csv.py" "$c" "$S/$(basename "$c")" "$t"; done
+    for c in "$C"/data*.csv; do
+        [ -f "$c" ] || continue
+        case $c in *-smoke.csv) continue;; esac
+        python3 "$CUT" --cut-csv "$c" "$S/$(basename "$c")" "$t"
+    done
     for p in "$C"/post/post_*.csv; do
         [ -f "$p" ] || continue
         awk -F, -v t="$t" 'NR == 2 {exit !($1 < t - 0.001)}' "$p" && cp "$p" "$S/post/post_r$(basename "$p" | cut -c6-)"
     done
-    [ -f "$C/post.csv" ] && python3 "$HERE/clean_csv.py" "$C/post.csv" "$S/post/post_prev.csv" "$(awk -v t="$t" 'BEGIN{print t - 0.01}')"
+    [ -f "$C/post.csv" ] && python3 "$CUT" --cut-csv "$C/post.csv" "$S/post/post_prev.csv" "$(awk -v t="$t" 'BEGIN{print t - 0.01}')"
     ln -s "$coord" "$S/bubble0.f00000"
     idx=0
     if [ "$f" != "$coord" ]; then

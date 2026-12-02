@@ -7,8 +7,8 @@
 #     with ParaView from $OPT (see pv_env below) and a static ffmpeg;
 #   * run_case <dir> <ranks>: build, run under the stall watchdog, and on a hang restart from the
 #     newest complete checkpoint, up to MAX_RETRY times.
-# Deployed at $R/tools/eo-arco-lib.sh on arco, with prepare-restart.sh, clean_csv.py and
-# render-ckpts.sh beside it and watch/ next to tools/ (see README.md here).
+# Deployed at $R/tools/eo-arco-lib.sh on arco, with prepare-restart.sh alongside it (or run from
+# a repo checkout with ../ and ../watch/; see README.md here).
 #
 # On one node the MPI launch is the one every arco run before 2026-12 used (job 19875 and
 # earlier): shared-memory transport only, no binding. Several cases on one node contend for its 64
@@ -16,7 +16,14 @@
 # and all 64 CPUs each. A case may span nodes (set_mpi below).
 R=/ibmstor/scratch/libenj/answinter26
 OPT=/ibmstor/scratch/libenj/opt
-scripts=$R/tools
+_eo_arco_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ -x "$_eo_arco_dir/../prepare-restart.sh" ]; then
+    scripts=$(cd "$_eo_arco_dir/.." && pwd)
+    watch_dir=$scripts/watch
+else
+    scripts=$R/tools
+    watch_dir=$R/watch
+fi
 module load cuda/13.4.2-iczm gcc/14.3.1 cmake/4.4.3 openmpi/5.0.10_gcc14.3.1
 ulimit -s unlimited
 ulimit -c 0
@@ -75,8 +82,11 @@ reached_end() {
     [ -n "$t" ] && awk -v a="$t" -v b="$end" 'BEGIN {exit !(a >= b - 1e-3)}'
 }
 
-# ParaView on arco (2026-11-30), as on Aurora: 5.13 for the statistics, 6.0 for the frames through
-# OSMesa. Neither runs on arco as shipped: both link the X11/GLX client libraries, which arco lacks.
+# ParaView on arco (2026-11-30): two versions inherited from Aurora, where 5.13.2 is used for
+# statistics (its renderer segfaults on compute nodes) and 6.0.0 with OSMesa renders frames (6.0.0
+# hangs on GPUs through EGL). On arco both builds are paraview.org OSMesa-capable binaries; 5.13.3
+# was kept for post/merge and 6.0.1 for OSMesa frames until single-version rendering is tested
+# there. Neither runs on arco as shipped: both link the X11/GLX client libraries, which arco lacks.
 # $OPT/xlibs holds them, unpacked from the Rocky 10 RPMs (dnf download libX11 libXcursor libXfixes
 # libXrender libxcb libXau libXext libXxf86vm libXdamage libxshmfence libdrm libXi libXt libSM
 # libICE libXtst; rpm2cpio | cpio), and 6.0's own lib/mesa supplies libGL. No frame is ever drawn
@@ -103,8 +113,8 @@ start_watcher() {
         WATCH_KEEP="$keep" WATCH_LIMIT_GB=$lim WATCH_MAX_PARALLEL=${WATCH_MAX_PARALLEL:-2} \
         WATCH_POST_PV=$PPV WATCH_FRAME_PV=$FPV \
         WATCH_CORES=$watch_cores WATCH_THREADS=8 WATCH_HOME_FS=/nonexistent FFMPEG_DIR=$OPT/ffmpeg \
-        ANIMATE_PY=$R/watch/animate_ms.py \
-        $R/watch/run_watch.sh "$stop" "$d" > "$d/.watch/watch-$jobid.log" 2>&1 &
+        ANIMATE_PY=${ANIMATE_PY:-$watch_dir/animate.py} \
+        "$watch_dir/run_watch.sh" "$stop" "$d" > "$d/.watch/watch-$jobid.log" 2>&1 &
     watch_pids+=($!) watch_stops+=("$stop")
     log "watcher for $d started (pid $!, keep $(echo $keep | wc -w) times from '${keep%% *}', limit $lim GB, cores $watch_cores)"
 }

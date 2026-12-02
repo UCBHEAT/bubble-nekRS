@@ -1,31 +1,32 @@
 # Aurora job tooling
 
-Job library, in-job frame watcher and frame renderers for nekRS-LS single-bubble runs on Aurora
-(ALCF, PBS, 6 PVC GPUs and 12 ranks per node). Written for the Eo campaign of
-`gpu/pid-mesh-sensitivity` (job scripts in `gpu/pid-mesh-sensitivity/aurora/`), but nothing in it is
-specific to one case beyond the paths at the top of each file.
+Job library (`eo-bundle-lib.sh`) and PBS submission generator (`../submit-bundle-aurora.sh`) for
+nekRS-LS single-bubble runs on Aurora (ALCF, PBS, 6 PVC GPUs and 12 ranks per node). The
+cluster-independent watcher and frame renderers live in `../watch/` and `../`.
 
 | File | Runs | Does |
 |---|---|---|
 | `eo-bundle-lib.sh` | sourced by a PBS script | environment, GPU check, per-case watchers, `run_case` with the stall watchdog |
-| `watch/ckpt_watch.py` | in the job, one per case | renders every checkpoint, then deletes it (render-then-prune) |
-| `watch/run_watch.sh` | in the job | starts `ckpt_watch.py` with ffmpeg on the path and core dumps off |
-| `watch/frame_one.py` | pvbatch, per checkpoint | statistics and/or frame of one staged checkpoint with `animate_ms.py` |
-| `watch/animate_ms.py` | pvbatch / pvpython | statistics (`post`), `merge`, `frames`: `gpu/mesh-sensitivity/animate.py` adapted |
-| `render-ckpts.sh` | Aurora login node | frames for a case's checkpoints that have none, after the run |
-| `local-render.sh` | laptop (WSL) | the same for an archive copy, memory-capped |
-| `clean_csv.py` | both renderers | one row per time, cut at the frame's time |
+| `../submit-bundle-aurora.sh` | login node | generates `bundle.pbs` on top of `eo-bundle-lib.sh`, builds `.gpucheck`, calls `qsub` |
+| `../watch/ckpt_watch.py` | in the job, one per case | renders every checkpoint, then deletes it (render-then-prune); `--cut-csv` trims CSVs per frame |
+| `../watch/run_watch.sh` | in the job | starts `ckpt_watch.py` with ffmpeg on the path and core dumps off |
+| `../watch/frame_one.py` | pvbatch, per checkpoint | statistics and/or frame of one staged checkpoint with `animate.py` |
+| `../watch/animate.py` | pvbatch / pvpython | statistics (`post`), `merge`, `frames`: `gpu/mesh-sensitivity/animate.py` adapted |
+| `../render-ckpts.sh` | login node | frames for a case's checkpoints that have none, after the run |
+| `../local-render.sh` | laptop (WSL) | the same for an archive copy, memory-capped |
 
 ## Deployment
 
-On Aurora everything lives under `A=/lus/flare/projects/nek-vf/benl/answinter26`:
+Run directly from a checkout of this repo via `../submit-bundle-aurora.sh`, or deploy under
+`A=/lus/flare/projects/nek-vf/benl/answinter26`:
 
 ```
-$A/tools/eo-bundle-lib.sh   render-ckpts.sh   clean_csv.py      <- this directory
-$A/watch/ckpt_watch.py   run_watch.sh   frame_one.py   animate_ms.py   <- watch/
-$A/submit/.gpucheck                       <- icpx -fsycl -O2 -o .gpucheck ../gpucheck-sycl.cpp
+$A/tools/eo-bundle-lib.sh                  <- this directory
+$A/tools/render-ckpts.sh                   <- ../render-ckpts.sh
+$A/watch/ckpt_watch.py run_watch.sh frame_one.py animate.py   <- ../watch/
+$A/submit/.gpucheck                        <- icpx -fsycl -O2 -o .gpucheck ../gpucheck-sycl.cpp
 $A/bubble-nekRS/gpu/common/prepare-restart.sh   <- a checkout of this repo
-$A/tools/venv                             <- python for the watcher's helpers
+$A/tools/venv                              <- python for the watcher's helpers
 ```
 
 Since 2026-11-30 the case folders themselves live in MoltenSaltReactors storage,
@@ -39,6 +40,15 @@ on the compute nodes) and 6.0.0 with OSMesa for the frames (through EGL it hangs
 `NEKRS_HOME` in `eo-bundle-lib.sh` points at the nekRS-LS install the runs were built with.
 
 ## A job
+
+Generate and submit `bundle.pbs` with `../submit-bundle-aurora.sh`:
+
+```bash
+PROJ_ID=nek-vf PREPARE_RESTART=1 WATCH_KEEP="20 26" \
+    gpu/common/submit-bundle-aurora.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
+```
+
+Or source `eo-bundle-lib.sh` directly from a custom PBS script:
 
 ```bash
 export BUBBLE_STOP_AT=$(($(date +%s) + <walltime s> - 300))
@@ -66,8 +76,8 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
   first checkpoint (the mesh coordinates every frame needs), the newest complete one (the restart
   point) and the `WATCH_KEEP` times. In earlier jobs' `part<N>/` (also ones a watchdog restart
   creates mid-job) a checkpoint goes only if its frame exists; the part's coordinates file stays
-  while anything in the part does. For small checkpoints pass every 0.1 time as `WATCH_KEEP` to keep
-  them all (`bo4nk27-r20.pbs`).
+  while anything in the part does. For small checkpoints pass `WATCH_KEEP=all` (e.g.
+  `<dir>:<nodes>:all:50` in `submit-bundle-aurora.sh`) to keep every 0.1 time.
 * **A failed render keeps its checkpoint.** After `WATCH_FAIL_ALARM` (3) failures in a row the
   watcher writes `<case>/.watch/RENDER_FAILING`, which the campaign monitor reports; render the
   kept checkpoints later with `render-ckpts.sh`.
@@ -98,26 +108,26 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
 A fine mesh (Nk90, Nk135, Nk202) starts from its Nk60 parent's state at t = 20, interpolated:
 
 ```bash
-gpu/pid-mesh-sensitivity/aurora/fix-branch-par.py <study> <branch>...   # par and udf from the parent
-scripts/branch-start.sh build <parent case> <out>        # t = 20 checkpoint + coordinates -> start.fld
-scripts/branch-start.sh install <out> <branch case>...   # hard-links start.fld, writes data.csv
+gpu/pid-mesh-sensitivity/fix-branch-par.py <study> <branch>...   # par and udf from the parent
+gpu/common/branch-start.sh build <parent case> <out>             # t = 20 checkpoint + coordinates -> start.fld
+gpu/common/branch-start.sh install <out> <branch case>...        # hard-links start.fld, writes data.csv
 ```
 
 A branch's par must be its parent's except for `startFrom = start.fld+int+u+p+s`, `clsFromTls = 20`,
 `dt` and `interfaceWidthValue` (`fix-branch-par.py` rebuilds it that way; the Eo 4/20 branch folders
 staged on 11-24 had lost the parents' `pressureExtOrder = 1`). `branch-start.sh build` takes the
 parent's complete checkpoint at t = 20 from the root or any `part<N>/`, adds the coordinates of the
-first file of the same series (`scripts/add-coords.py`) and writes the parent's t = 20 `data.csv`
-row; it rebuilds the Eo 0.25 Nk90 start file byte-identically from the Polaris Nk60 files. The run
-itself is a prod job such as `gpu/pid-mesh-sensitivity/aurora/eo4-branches.pbs`: nodes in proportion
-to GLL points, a case without `start.fld` left out, resubmitted until every case reaches t = 26. Try
-a mesh that has never run in `debug-scaling` first (`test-nk202.pbs`).
+first file of the same series (`gpu/common/add-coords.py`) and writes the parent's t = 20 `data.csv`
+row; it rebuilds the Eo 0.25 Nk90 start file byte-identically from the Polaris Nk60 files. Submit a
+prod job with `QUEUE=prod STOP_MARGIN=900 MAX_RETRY=4 STALL_S=3600 WATCH=0 PREPARE_RESTART=1
+gpu/common/submit-bundle-aurora.sh 12:00 ...` (resubmitted until every case reaches t = 26). Try a mesh
+that has never run in `QUEUE=debug-scaling` first.
 
 ## After a run
 
 ```bash
-$A/tools/render-ckpts.sh $A/Bo4-aurora/Nk27          # login node, no queue slot
-MEM=10G ./local-render.sh /mnt/d/eo-study-results/aurora/Bo4-Nk27   # laptop, Nk <= 40
+gpu/common/render-ckpts.sh $A/Bo4-aurora/Nk27                   # login node, no queue slot
+MEM=10G gpu/common/local-render.sh /mnt/d/eo-study-results/aurora/Bo4-Nk27   # laptop, Nk <= 40
 ```
 
 Both pair each checkpoint with the coordinates file of its own series (element order differs between

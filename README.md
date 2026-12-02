@@ -150,13 +150,16 @@ than taking command line arguments).
 
 ## Scripts
 
-Case-independent tools are in `scripts/`:
+Case-independent tools are in `gpu/common/`:
 
 * `add-coords.py <checkpoint> <file with coordinates> <output>`: nekRS writes
   the mesh coordinates only into the first checkpoint of each job, so a later
   checkpoint cannot seed an interpolated restart on another mesh
   (`startFrom = <file>+int`). This copies the coordinates from the same job's
   first checkpoint into it.
+* `branch-start.sh <build|install> ...`: builds and installs `start.fld` (with
+  coordinates via `add-coords.py`) and `data.csv` from a parent checkpoint for
+  interpolated branch runs.
 
 ## Acknowledgements
 

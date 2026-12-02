@@ -3,14 +3,14 @@
 # MoltenSaltReactors, with its data on MoltenSaltReactors eagle storage (2026-11-30).
 #   submit-msr.sh <case dir under $MP> <nodes> <hh:mm> <queue>
 #   e.g. submit-msr.sh Bo4-aurora/Nk60 10 72:00 preemptable
-# Uses the campaign's Polaris launcher (bubble-nekRS/gpu/common/submit-bundle.sh): GPU check,
+# Uses the campaign's Polaris launcher (gpu/common/submit-bundle.sh): GPU check,
 # BUBBLE_STOP_AT checkpoint 5 min before the walltime, and PREPARE_RESTART=1, so a job that was
 # preempted or ran out of time continues from its newest complete checkpoint. Nothing is pruned:
 # every 0.1 checkpoint is kept for the frames (MoltenSaltReactors eagle has ~10 TB free).
 # Run it under `sg MoltenSaltReactors` from a session older than the membership.
 set -euo pipefail
 MP=/lus/eagle/projects/MoltenSaltReactors/benl/answinter26
-C=/lus/eagle/projects/nek-vf/benl/answinter26/bubble-nekRS/gpu/common
+C=${COMMON_DIR:-$(cd "$(dirname "$0")" && pwd)}
 d=$1 n=$2 wall=$3 q=$4
 [ -f $MP/$d/bubble.par ] || { echo "no $MP/$d/bubble.par"; exit 1; }
 if [ -s $MP/$d/.running ] && qstat "$(cat $MP/$d/.running)" > /dev/null 2>&1; then

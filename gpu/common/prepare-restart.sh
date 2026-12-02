@@ -17,7 +17,7 @@ set -euo pipefail
 # expected_size <file>: the size a complete single-file nekRS field file has, from
 # its 132-byte header (header and endian tag, the element ids, then for every field
 # component the values and a per-element min/max), or nothing when the header cannot
-# say. The same rule as gpu/common/aurora/watch/ckpt_watch.py's expected_size().
+# say. The same rule as gpu/common/watch/ckpt_watch.py's expected_size().
 expected_size() {
     { head -c 132 "$1" 2>/dev/null | awk '
         $1 ~ /^#std/ && $11 == 1 {

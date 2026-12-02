@@ -72,7 +72,7 @@ def home_used_gb():
     _quota_cache[:] = [now, used]
     return used
 PV = POST_PV
-ANIMATE = os.environ['ANIMATE_PY']
+ANIMATE = os.environ.get('ANIMATE_PY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'animate.py'))
 FRAME_ONE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'frame_one.py')
 CORES = os.environ.get('WATCH_CORES', '48-51,100-103,152-155,204-207')
 THREADS = os.environ.get('WATCH_THREADS', '4')
@@ -121,10 +121,10 @@ def expected_size(path):
     return 136 + 4 * nel + nel * ncomp * (nx * ny * nz * wdsz + 2 * wdsz)
 
 
-def cut_rows(text, tmax):
-    """A CSV's text as the frame charts need it (the same rules as clean_csv.py): no
-    partly written last line, one row per time (the last written, i.e. the segment
-    that continued after a restart), sorted, and no row after tmax."""
+def cut_rows(text, tmax=float('inf')):
+    """A CSV's text as the frame charts need it: no partly written last line,
+    one row per time (the last written, i.e. the segment that continued after a
+    restart), sorted, and no row after tmax."""
     if not text.endswith('\n'):
         text = text[:text.rfind('\n') + 1]
     lines = text.splitlines(True)
@@ -465,5 +465,16 @@ def main():
         time.sleep(POLL)
 
 
+def cut_csv_file(src, dst, tmax=float('inf')):
+    with open(src) as fh:
+        text = cut_rows(fh.read(), tmax)
+    with open(dst, 'w') as fh:
+        fh.write(text)
+
+
 if __name__ == '__main__':
-    main()
+    if len(sys.argv) >= 4 and sys.argv[1] == '--cut-csv':
+        tmax = float(sys.argv[4]) if len(sys.argv) > 4 else float('inf')
+        cut_csv_file(sys.argv[2], sys.argv[3], tmax)
+    else:
+        main()

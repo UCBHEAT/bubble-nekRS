@@ -1,17 +1,26 @@
 # eo-bundle-lib.sh -- shared pieces of the Aurora single-bubble job scripts. Source it from a PBS
-# script; it defines the environment, then the functions good_hosts, start_watcher, run_case and
-# stop_watchers. Deployed at $A/tools/eo-bundle-lib.sh on Aurora (see README.md here).
+# script (or use ../submit-bundle-aurora.sh to generate one); it defines the environment, then the
+# functions good_hosts, prepare, start_watcher, run_case and stop_watchers. Deployed at
+# $A/tools/eo-bundle-lib.sh on Aurora or used from gpu/common/aurora/ in a repo checkout.
 #
 # Derived from submit/bundle.pbs (job 9123291, the last bundle that launched correctly), with three
 # changes:
 #   * no unconditional prune-checkpoints.sh: checkpoints are deleted only by the frame watcher
-#     (watch/ckpt_watch.py), after their frame is rendered, so every 0.1 time unit gets a frame;
+#     (../watch/ckpt_watch.py), after their frame is rendered, so every 0.1 time unit gets a frame;
 #   * one frame watcher PER CASE, so each case has its own WATCH_KEEP list and size limit;
 #   * a stall watchdog: 9123291's Bo4 Nk60 solver died silently at t = 12.896 and the job sat on
 #     15 nodes for 9 h. If a case's log stops changing for STALL_S, the run is killed, restarted from
-#     its newest complete checkpoint (prepare-restart.sh) and continued, up to MAX_RETRY times.
-A=/lus/flare/projects/nek-vf/benl/answinter26
-scripts=$A/bubble-nekRS/gpu/common
+#     its newest complete checkpoint (../prepare-restart.sh) and continued, up to MAX_RETRY times.
+A=${AURORA_ROOT:-/lus/flare/projects/nek-vf/benl/answinter26}
+_eo_lib_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [ -x "$_eo_lib_dir/../prepare-restart.sh" ]; then
+    scripts=${SCRIPTS_DIR:-$(cd "$_eo_lib_dir/.." && pwd)}
+    watch_dir=${WATCH_DIR:-$scripts/watch}
+else
+    scripts=${SCRIPTS_DIR:-$A/bubble-nekRS/gpu/common}
+    watch_dir=${WATCH_DIR:-$A/watch}
+fi
+gpucheck_dir=${GPUCHECK_DIR:-$A/submit}
 module load cmake
 module list 2>&1
 ulimit -s unlimited
@@ -30,7 +39,7 @@ export FI_MR_CACHE_MAX_SIZE=-1
 export FI_MR_CACHE_MAX_COUNT=524288
 export FI_CXI_REQ_BUF_MAX_CACHED=0
 export FI_CXI_RX_MATCH_MODE=hybrid
-export NEKRS_HOME=/home/benl/.local/nekrs-ls-a48ee9fc5
+export NEKRS_HOME=${NEKRS_HOME:-/home/benl/.local/nekrs-ls-a48ee9fc5}
 export NEKRS_GPU_MPI=0
 export MPICH_GPU_SUPPORT_ENABLED=0
 export OCCA_DPCPP_COMPILER_FLAGS="-O3 -fsycl -fsycl-targets=intel_gpu_pvc -ftarget-register-alloc-mode=pvc:auto -fma"
@@ -47,18 +56,27 @@ watch_pids=() watch_stops=()
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*"; }
 
-# good_hosts: hosts=(nodes whose 6 GPUs pass a SYCL kernel), from submit/.gpucheck.
+# good_hosts: hosts=(nodes whose 6 GPUs pass a SYCL kernel), from $gpucheck_dir/.gpucheck.
 good_hosts() {
     local all h
     mapfile -t all < <(awk '!seen[$0]++' "$PBS_NODEFILE")
     # timeout: a node whose Level Zero set-up hangs (rather than erroring) would otherwise hold the
     # whole job here for its walltime without a single step.
-    (cd $A/submit && timeout 300 mpiexec --no-vni -n ${#all[@]} -ppn 1 ./.gpucheck 6 > gpucheck-$jobid 2>&1 || true)
+    (cd "$gpucheck_dir" && timeout 300 mpiexec --no-vni -n ${#all[@]} -ppn 1 ./.gpucheck 6 > "gpucheck-$jobid" 2>&1 || true)
     hosts=()
     for h in "${all[@]}"; do
-        grep -q "^${h%%.*} OK" $A/submit/gpucheck-$jobid && hosts+=("$h")
+        grep -q "^${h%%.*} OK" "$gpucheck_dir/gpucheck-$jobid" && hosts+=("$h")
     done
     log "${#hosts[@]} of ${#all[@]} nodes passed the GPU check"
+}
+
+case_name() {
+    local pars=("$1"/*.par)
+    if [ ${#pars[@]} -eq 1 ] && [ -f "${pars[0]}" ]; then
+        basename "${pars[0]}" .par
+    else
+        echo bubble
+    fi
 }
 
 walltime_left() { echo $(( BUBBLE_STOP_AT + 300 - $(date +%s) )); }
@@ -66,20 +84,21 @@ walltime_left() { echo $(( BUBBLE_STOP_AT + 300 - $(date +%s) )); }
 last_t() { tail -1 "$1/data.csv" 2>/dev/null | cut -d, -f1; }
 
 reached_end() {   # reached_end <dir>: data.csv's last t >= endTime - 1e-3
-    local end t
-    end=$(awk -F= '/^endTime/ {print $2+0}' "$1/bubble.par")
+    local par="$1/$(case_name "$1").par" end t
+    [ -f "$par" ] || return 1
+    end=$(awk -F= '/^endTime/ {print $2+0}' "$par")
     t=$(last_t "$1")
     [ -n "$t" ] && awk -v a="$t" -v b="$end" 'BEGIN {exit !(a >= b - 1e-3)}'
 }
 
-# start_watcher <dir> <keep times> <limit GB>: render-then-prune for one case (watch/ckpt_watch.py).
+# start_watcher <dir> <keep times> <limit GB>: render-then-prune for one case (../watch/ckpt_watch.py).
 start_watcher() {
     local d=$1 keep=$2 lim=$3 stop=$1/.watch-stop-$jobid
     mkdir -p "$d/.watch"
     rm -f "$stop"
     WATCH_KEEP="$keep" WATCH_LIMIT_GB=$lim WATCH_MAX_PARALLEL=${WATCH_MAX_PARALLEL:-2} \
-        ANIMATE_PY=$A/watch/animate_ms.py \
-        $A/watch/run_watch.sh "$stop" "$d" > "$d/.watch/watch-$jobid.log" 2>&1 &
+        ANIMATE_PY=${ANIMATE_PY:-$watch_dir/animate.py} \
+        "$watch_dir/run_watch.sh" "$stop" "$d" > "$d/.watch/watch-$jobid.log" 2>&1 &
     watch_pids+=($!) watch_stops+=("$stop")
     log "watcher for $d started (pid $!, keep '$keep', limit $lim GB)"
 }
@@ -133,7 +152,8 @@ run_watched() {
 # run_case <dir> <first node index> <number of nodes>: build, run, and on a stall restart from the
 # newest complete checkpoint. Everything goes to <dir>/logfile-<job> (the monitor reads it).
 run_case() {
-    local dir=$1 first=$2 n=$3 casename=bubble
+    local dir=$1 first=$2 n=$3 casename
+    casename=$(case_name "$dir")
     local ntasks=$((n * ranks_per_node)) status=1 try size nscalar ldimt
     cd $dir || { log "run_case: cannot cd to $dir"; return 1; }
     echo $jobid > .running
@@ -186,14 +206,15 @@ run_case() {
 # series to move or restart.fld is stale. Checkpoint globs take exactly five digits, so a
 # <file>.incomplete that prepare-restart.sh moved aside is not mistaken for one.
 prepare() {
-    local d=$1 lp last
+    local d=$1 casename lp last
+    casename=$(case_name "$d")
     rm -f $d/.running $d/.claimed-elsewhere
-    if compgen -G "$d/bubble0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
+    if compgen -G "$d/${casename}0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
         $scripts/prepare-restart.sh $d || return 1
-    elif compgen -G "$d/part*/bubble0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
+    elif compgen -G "$d/part*/${casename}0.f[0-9][0-9][0-9][0-9][0-9]" > /dev/null; then
         lp=$(cd $d && ls -d part[0-9]* | sort -V | tail -1)
-        last=$(cd $d && ls $lp/bubble0.f[0-9][0-9][0-9][0-9][0-9] 2>/dev/null | sort | tail -1)
-        if [ -n "$last" ] && [ "$(readlink $d/restart.fld)" = "$last" ] && grep -q '^startFrom *= *restart.fld' $d/bubble.par; then
+        last=$(cd $d && ls $lp/${casename}0.f[0-9][0-9][0-9][0-9][0-9] 2>/dev/null | sort | tail -1)
+        if [ -n "$last" ] && [ "$(readlink $d/restart.fld)" = "$last" ] && grep -q '^startFrom *= *restart.fld' $d/$casename.par; then
             log "$d: restart already armed at $last"
         else
             $scripts/prepare-restart.sh $d || return 1

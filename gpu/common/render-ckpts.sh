@@ -1,20 +1,31 @@
 #!/bin/bash
 # render-ckpts.sh <case dir> [max]: render frames/frame_<round(10t)>.png for every checkpoint of a
-# case that has none yet, on an Aurora LOGIN node (pvbatch works there; no queue slot). Same chain
-# as the in-job watcher (watch/ckpt_watch.py): for each checkpoint a two-file stage
-# <study>/.rend-<mesh>/ holding the coordinates file OF THE SAME SERIES (the case root, or one
-# part<N>/, i.e. one job: element order differs between jobs) and the checkpoint, then
+# case that has none yet, on a login node (pvbatch works there; no queue slot). Same chain as the
+# in-job watcher (watch/ckpt_watch.py): for each checkpoint a two-file stage <study>/.rend-<mesh>/
+# holding the coordinates file OF THE SAME SERIES (the case root, or one part<N>/, i.e. one job:
+# element order differs between jobs) and the checkpoint, then
 #   post (ParaView 5.13.2) -> merge with the case's earlier rows -> frame (6.0.0, OSMesa).
 # The renderer's reported t is checked against the checkpoint header before the frame is kept.
 # A checkpoint whose series has no coordinates file left is reported and skipped.
-# Deployed at $A/tools/render-ckpts.sh (see README.md here).
-# Elsewhere (arco) the paths come from the environment: RENDER_TOOLS (the folder holding
-# clean_csv.py; watch/ beside it), PPV and FPV (ParaView for post and frames) and FRAME_ARGS.
+# Runs from gpu/common/ (next to watch/) or deployed at $A/tools/ with watch/ beside it.
+# Elsewhere (arco) the paths come from the environment: WATCH_DIR (or RENDER_TOOLS), PPV and FPV
+# (ParaView for post and frames) and FRAME_ARGS.
 set -u
 D=$(readlink -f "$1"); MAX=${2:-100000}
-A=/lus/flare/projects/nek-vf/benl/answinter26
-T=${RENDER_TOOLS:-$A/tools}
-ANIM=$T/../watch/animate_ms.py ONE=$T/../watch/frame_one.py
+HERE=$(dirname "$(readlink -f "$0")")
+if [ -n "${WATCH_DIR:-}" ]; then
+    W=$WATCH_DIR
+elif [ -n "${RENDER_TOOLS:-}" ]; then
+    W=$RENDER_TOOLS/../watch
+    [ -d "$W" ] || W=$RENDER_TOOLS/watch
+elif [ -d "$HERE/watch" ]; then
+    W=$HERE/watch
+elif [ -d "$HERE/../watch" ]; then
+    W=$HERE/../watch
+else
+    W=/lus/flare/projects/nek-vf/benl/answinter26/watch
+fi
+ANIM=${ANIMATE_PY:-$W/animate.py} ONE=$W/frame_one.py CUT=$W/ckpt_watch.py
 PPV=${PPV:-/soft/visualization/paraview/v5.13.2} FPV=${FPV:-/soft/visualization/paraview/v6.0.0}
 FRAME_ARGS=${FRAME_ARGS---opengl-window-backend OSMesa}
 # The frame label, as the in-job watcher makes it: "Eo = <from Bo<Eo>-...>, <mesh folder>".
@@ -44,15 +55,22 @@ for dir in "$D" "$D"/part*; do
         cp "$D/bubble.par" "$S/"
         # Charts carry the history up to this frame's time only (as in-job frames do): data rows
         # up to t, statistics rows of EARLIER frames (the post step adds this frame's own row).
-        for c in "$D"/data*.csv; do python3 $T/clean_csv.py "$c" "$S/$(basename "$c")" "$t"; done
+        for c in "$D"/data*.csv; do
+            [ -f "$c" ] || continue
+            case $c in *-smoke.csv) continue;; esac
+            python3 "$CUT" --cut-csv "$c" "$S/$(basename "$c")" "$t"
+        done
         for p in "$D"/post/post_*.csv; do
             [ -f "$p" ] || continue
             awk -F, -v t="$t" 'NR == 2 {exit !($1 < t - 0.001)}' "$p" && cp "$p" "$S/post/post_r$(basename "$p" | cut -c6-)"
         done
-        [ -f "$D/post.csv" ] && python3 $T/clean_csv.py "$D/post.csv" "$S/post/post_prev.csv" "$(awk -v t="$t" 'BEGIN{print t - 0.01}')"
+        [ -f "$D/post.csv" ] && python3 "$CUT" --cut-csv "$D/post.csv" "$S/post/post_prev.csv" "$(awk -v t="$t" 'BEGIN{print t - 0.01}')"
         ln -s "$coord" "$S/bubble0.f00000"
         idx=0
-        if [ "$f" != "$coord" ]; then ln -s "$f" "$S/bubble0.f00001"; idx=1; fi
+        if [ "$f" != "$coord" ]; then
+            ln -s "$f" "$S/bubble0.f00001"
+            idx=$(awk -v a="$t" -v b="$(hdr "$coord" 8)" 'BEGIN{print (a < b) ? 0 : 1}')
+        fi
         {
             echo "=== $(date '+%m-%d %H:%M:%S') $f t=$t -> frame_$k.png"
             (cd "$S" && LD_LIBRARY_PATH=$PPV/lib:${LD_LIBRARY_PATH:-} timeout 1800 $PPV/bin/pvbatch --force-offscreen-rendering "$ONE" "$ANIM" "$S" $idx "$LABEL" post)

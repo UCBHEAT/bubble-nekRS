@@ -130,7 +130,7 @@ start_from() {
             cp "$ckpt" "$dest/$fld"
         else
             first=$(ls "$(dirname "$ckpt")"/bubble0.f[0-9]* | head -n 1)
-            "${PYTHON:-python3}" "$src/../../scripts/add-coords.py" "$ckpt" "$first" "$dest/$fld"
+            "${PYTHON:-python3}" "$src/../common/add-coords.py" "$ckpt" "$first" "$dest/$fld"
         fi
     fi
     ln -sfn "../$fld" "$dir/start.fld"

@@ -11,7 +11,9 @@
 The look follows answinter26/example/paraview.pvsm: domain outline, a z = 0
 slice colored by c on a log scale, the psi = 0.5 bubble surface, velocity
 arrows on the slice, and bubble rise velocity, MTC and Sh charts with a
-current time marker. pvbatch needs the EGL ParaView on a GPU node.
+current time marker. Adapted from gpu/mesh-sensitivity/animate.py for
+cluster-agnostic rendering via frame_one.py, render-ckpts.sh, or local-render.sh
+(OSMesa or EGL pvbatch).
 """
 import builtins
 import csv
