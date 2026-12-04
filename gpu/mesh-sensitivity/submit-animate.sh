@@ -20,7 +20,7 @@ if [ $# -lt 2 ]; then
 fi
 time=$1
 shift
-script=$(cd "$(dirname "$0")" && pwd)/animate.py
+script=$(cd "$(dirname "$0")" && pwd)/../common/watch/animate.py
 
 SFILE=animate.batch
 cat > $SFILE <<EOF
