@@ -11,13 +11,13 @@ COMMON=${COMMON_DIR:-}
 if [ -z "$COMMON" ]; then
     if [ -f "$HERE/../render-ckpts.sh" ]; then
         COMMON=$(cd "$HERE/.." && pwd)
-    elif [ -f "$R/bubble-nekRS/gpu/common/render-ckpts.sh" ]; then
-        COMMON=$R/bubble-nekRS/gpu/common
+    elif [ -f "$R/bubble-nekRS/nekrs/common/render-ckpts.sh" ]; then
+        COMMON=$R/bubble-nekRS/nekrs/common
     fi
 fi
 target=${COMMON:-$R/tools}/render-ckpts.sh
 if [ ! -f "$target" ] || [ "$(readlink -f "$target" 2>/dev/null)" = "$(readlink -f "$0")" ]; then
-    echo "render-ckpts.sh: set COMMON_DIR to gpu/common/ (or clone at \$R/bubble-nekRS)" >&2
+    echo "render-ckpts.sh: set COMMON_DIR to nekrs/common/ (or clone at \$R/bubble-nekRS)" >&2
     exit 1
 fi
 FPV=$OPT/ParaView-6.0.1-MPI-Linux-Python3.12-x86_64

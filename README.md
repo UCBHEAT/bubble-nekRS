@@ -17,9 +17,9 @@ cannot be run locally on a single workstation due to memory constraints.
 
 ## Cases
 
-### `rigid` case
+### `3D-rigid` case
 
-The `rigid` case is a nekRS case modeling a fixed bubble boundary, with the
+The `3D-rigid` case is a nekRS case modeling a fixed bubble boundary, with the
 interior of the bubble unmeshed. The instructions below are for this case.
 
 The case is non-dimensional, and parameters have been adjusted to match a
@@ -150,7 +150,7 @@ than taking command line arguments).
 
 ## Scripts
 
-Case-independent tools are in `gpu/common/`:
+Case-independent tools are in `nekrs/common/`:
 
 * `add-coords.py <checkpoint> <file with coordinates> <output>`: nekRS writes
   the mesh coordinates only into the first checkpoint of each job, so a later

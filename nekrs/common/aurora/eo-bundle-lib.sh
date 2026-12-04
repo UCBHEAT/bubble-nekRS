@@ -1,7 +1,7 @@
 # eo-bundle-lib.sh -- shared pieces of the Aurora single-bubble job scripts. Source it from a PBS
 # script (or use ../submit-bundle-aurora.sh to generate one); it defines the environment, then the
 # functions good_hosts, prepare, start_watcher, run_case and stop_watchers. Deployed at
-# $A/tools/eo-bundle-lib.sh on Aurora or used from gpu/common/aurora/ in a repo checkout.
+# $A/tools/eo-bundle-lib.sh on Aurora or used from nekrs/common/aurora/ in a repo checkout.
 #
 # Derived from submit/bundle.pbs (job 9123291, the last bundle that launched correctly), with three
 # changes:
@@ -17,7 +17,7 @@ if [ -x "$_eo_lib_dir/../prepare-restart.sh" ]; then
     scripts=${SCRIPTS_DIR:-$(cd "$_eo_lib_dir/.." && pwd)}
     watch_dir=${WATCH_DIR:-$scripts/watch}
 else
-    scripts=${SCRIPTS_DIR:-$A/bubble-nekRS/gpu/common}
+    scripts=${SCRIPTS_DIR:-$A/bubble-nekRS/nekrs/common}
     watch_dir=${WATCH_DIR:-$A/watch}
 fi
 gpucheck_dir=${GPUCHECK_DIR:-$A/submit}
