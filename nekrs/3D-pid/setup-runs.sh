@@ -173,7 +173,7 @@ for spec in "${specs[@]}"; do
     if [ -e "$dir/bubble.re2" ] && [ -e "$dir/bubble.plan.json" ]; then
         echo "$dir: reusing its mesh"
     else
-        MESH_DIR=$dir "$src/../pid-centering-3D/mesh" --name bubble --h_iface "$h" \
+        MESH_DIR=$dir "$src/mesh" --name bubble --h_iface "$h" \
             --h_wake_cross "$h_wake_cross" --h_wake_near "$h_wake_near" --h_wake_far "$h_wake_far" \
             --h_far "$h_far" --fine_half "$fine_half" --r_iface_out "$R_IFACE" --r_wake "$R_WAKE" --rho_ratio 3691.4 --max_elements "$MAX_ELEMENTS" --max_memory_gb "$MAX_MEMORY_GB" \
             > "$dir/mesh.log" 2>&1 \
