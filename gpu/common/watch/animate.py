@@ -8,10 +8,11 @@
   pvbatch animate.py frames <run dir> <first> <last> <label>
       Render checkpoints first..last-1 -> <run dir>/frames/frame_<i>.png
 
-The look follows answinter26/example/paraview.pvsm: domain outline, a z = 0
-slice colored by c on a log scale, the psi = 0.5 bubble surface, velocity
-arrows on the slice, and bubble rise velocity, MTC and Sh charts with a
-current time marker. Adapted from gpu/mesh-sensitivity/animate.py for
+The look is a zoomed-in 3D bubble view (no main outline box, deterministic
+Every-Nth-Point velocity arrows on the z = 0 slice, Cull Frontface on the
+psi = 0.5 bubble surface, log c in [1e-2, 1.0] with sparse labels, and a
+zoomed-out domain inset in the bottom-right corner of the 3D panel) alongside
+the bubble rise velocity, MTC and Sh charts with a current time marker. Adapted from gpu/mesh-sensitivity/animate.py for
 cluster-agnostic rendering via frame_one.py, render-ckpts.sh, or local-render.sh
 (OSMesa or EGL pvbatch).
 """
@@ -286,6 +287,35 @@ def merge(run):
     print("{}: merged {} rows into post.csv".format(run, len(rows)))
 
 
+def _composite_inset(main_png, inset_png, x0=572, y0=704, border=2):
+    from vtkmodules.vtkIOImage import vtkPNGReader, vtkPNGWriter
+    from vtkmodules.util.numpy_support import vtk_to_numpy, numpy_to_vtk
+
+    def read_arr(path):
+        rd = vtkPNGReader()
+        rd.SetFileName(path)
+        rd.Update()
+        img = rd.GetOutput()
+        dims = img.GetDimensions()
+        arr = vtk_to_numpy(img.GetPointData().GetScalars()).reshape(dims[1], dims[0], -1).copy()
+        return img, arr
+
+    main_img, m = read_arr(main_png)
+    _, ins = read_arr(inset_png)
+    mh = m.shape[0]
+    ih, iw = ins.shape[:2]
+    by0 = mh - (y0 + ih + border)
+    bx0 = x0 - border
+    m[by0:by0 + ih + 2 * border, bx0:bx0 + iw + 2 * border, :3] = 204
+    m[by0 + border:by0 + border + ih, bx0 + border:bx0 + border + iw, :3] = ins[:, :, :3]
+    vtk_arr = numpy_to_vtk(m.reshape(-1, m.shape[2]), deep=True)
+    main_img.GetPointData().SetScalars(vtk_arr)
+    wr = vtkPNGWriter()
+    wr.SetFileName(main_png)
+    wr.SetInputData(main_img)
+    wr.Write()
+
+
 def frames(run, first, last, label):
     from paraview.simple import (CSVReader, ColorBy, Contour, CreateLayout, CreateView, Delete,
                                  GetColorTransferFunction, GetScalarBar, Glyph, Hide,
@@ -296,25 +326,20 @@ def frames(run, first, last, label):
     os.makedirs(os.path.join(run, "frames"), exist_ok=True)
 
     rv = CreateView("RenderView")
-    rv.OrientationAxesVisibility = 1
+    rv.OrientationAxesVisibility = 0
     rv.UseColorPaletteForBackground = 0
     rv.Background = [0.32, 0.34, 0.43]
-    # Camera from the example state, scaled from its 2x4x2 domain.
+    # Zoomed-in camera centered on the PID-held bubble (no main outline box).
     LO, L = domain(run)
     scale = L[1]/4.0
     focal = LO + L/2
-    rv.CameraFocalPoint = list(focal)
-    rv.CameraPosition = list(focal + scale*np.array([5.795554957734411, 4.7320508075688785, 5.795554957734411]))
-    rv.CameraViewUp = [-0.35355339059327373, 0.8660254037844388, -0.35355339059327373]
+    cam_dir = np.array([5.795554957734411, 4.7320508075688785, 5.795554957734411])
+    view_up = [-0.35355339059327373, 0.8660254037844388, -0.35355339059327373]
+    focal_zoom = focal + np.array([0.0, 0.48*scale, 0.0])
+    rv.CameraFocalPoint = list(focal_zoom)
+    rv.CameraPosition = list(focal_zoom + 0.14*scale*cam_dir)
+    rv.CameraViewUp = view_up
     rv.CameraViewAngle = 30
-
-    def show_outline(src):
-        disp = Show(src, rv)
-        disp.SetRepresentationType("Outline")
-        disp.ColorArrayName = ["POINTS", ""]
-        disp.AmbientColor = disp.DiffuseColor = [1, 1, 1]
-
-    show_outline(r)
 
     slc = Slice(Input=r)
     slc.SliceType = "Plane"
@@ -324,33 +349,40 @@ def frames(run, first, last, label):
     ColorBy(slc_disp, ("POINTS", "S03"))
     c_lut = GetColorTransferFunction("S03")
     c_lut.AutomaticRescaleRangeMode = "Never"
+    c_lut.RGBPoints = [1e-2, 1, 1, 1, 1.0, 0, 0.3333333333333333, 1]
+    c_lut.RescaleTransferFunction(1e-2, 1.0)
     c_lut.UseLogScale = 1
-    c_lut.RGBPoints = [1e-4, 1, 1, 1, 1.0, 0, 0.3333333333333333, 1]
-    c_lut.RescaleTransferFunction(1e-4, 1.0)
+    c_lut.RescaleTransferFunction(1e-2, 1.0)
     slc_disp.SetScalarBarVisibility(rv, True)
     c_bar = GetScalarBar(c_lut, rv)
     c_bar.Title = "c"
     c_bar.ComponentTitle = ""
-    c_bar.WindowLocation = "Lower Right Corner"
+    c_bar.WindowLocation = "Lower Left Corner"
+    c_bar.UseCustomLabels = 1
+    c_bar.CustomLabels = [0.02, 0.05, 0.2, 0.5]
+    c_bar.AutomaticLabelFormat = 0
+    c_bar.LabelFormat = "%-#.2g"
+    c_bar.RangeLabelFormat = "%-#.1e"
 
     bubble = Contour(Input=r, ContourBy=["POINTS", "S02"], Isosurfaces=[0.5])
     bubble_disp = Show(bubble, rv)
     bubble_disp.ColorArrayName = ["POINTS", ""]
     bubble_disp.AmbientColor = bubble_disp.DiffuseColor = [0, 1, 1]
     bubble_disp.Opacity = 0.5
+    bubble_disp.BackfaceRepresentation = "Cull Frontface"
 
-    glyph = Glyph(Input=slc, GlyphType="Arrow")
-    glyph.OrientationArray = ["POINTS", "Velocity"]
-    glyph.ScaleArray = ["POINTS", "Velocity"]
-    glyph.ScaleFactor = 0.14*scale
-    glyph.GlyphMode = "Uniform Spatial Distribution (Surface Sampling)"
-    # Arrow count follows the slice's own point count, so a finer mesh does
-    # not carpet the view. Ben: density must look the same on every Nk.
+    slc.UpdatePipeline(time=cps[builtins.min(first, len(cps) - 1)][1])
     try:
         _np = slc.GetDataInformation().GetNumberOfPoints()
     except Exception:
         _np = 0
-    glyph.MaximumNumberOfSamplePoints = max(150, min(900, int(_np / 400)))
+    stride = max(1, int(_np / 1200)) if _np > 0 else 50
+    glyph = Glyph(Input=slc, GlyphType="Arrow")
+    glyph.OrientationArray = ["POINTS", "Velocity"]
+    glyph.ScaleArray = ["POINTS", "Velocity"]
+    glyph.ScaleFactor = 0.045*scale
+    glyph.GlyphMode = "Every Nth Point"
+    glyph.Stride = stride
     glyph_disp = Show(glyph, rv)
     ColorBy(glyph_disp, ("POINTS", "Velocity", "Magnitude"))
     u_lut = GetColorTransferFunction("Velocity")
@@ -363,9 +395,41 @@ def frames(run, first, last, label):
     u_bar.ComponentTitle = ""
     u_bar.WindowLocation = "Upper Right Corner"
     for bar in (c_bar, u_bar):
-        bar.TitleFontSize = 24
-        bar.LabelFontSize = 22
-        bar.ScalarBarLength = 0.3
+        bar.TitleFontSize = 22
+        bar.LabelFontSize = 20
+        bar.ScalarBarLength = 0.28
+
+    # Zoomed-out domain inset (no legends, with white outline).
+    rv_in = CreateView("RenderView")
+    rv_in.ViewSize = [220, 280]
+    rv_in.OrientationAxesVisibility = 0
+    rv_in.UseColorPaletteForBackground = 0
+    rv_in.Background = [0.24, 0.26, 0.34]
+    rv_in.CameraFocalPoint = list(focal)
+    rv_in.CameraPosition = list(focal + 1.05*scale*cam_dir)
+    rv_in.CameraViewUp = view_up
+    rv_in.CameraViewAngle = 30
+
+    def show_inset_outline(src):
+        disp = Show(src, rv_in)
+        disp.SetRepresentationType("Outline")
+        disp.ColorArrayName = ["POINTS", ""]
+        disp.AmbientColor = disp.DiffuseColor = [1, 1, 1]
+
+    show_inset_outline(r)
+    in_slc = Show(slc, rv_in)
+    ColorBy(in_slc, ("POINTS", "S03"))
+    in_slc.SetScalarBarVisibility(rv_in, False)
+    in_bub = Show(bubble, rv_in)
+    in_bub.ColorArrayName = ["POINTS", ""]
+    in_bub.AmbientColor = in_bub.DiffuseColor = [0, 1, 1]
+    in_bub.Opacity = 0.5
+    in_bub.BackfaceRepresentation = "Cull Frontface"
+
+    c_lut.UseLogScale = 0
+    c_lut.RGBPoints = [1e-2, 1, 1, 1, 1.0, 0, 0.3333333333333333, 1]
+    c_lut.RescaleTransferFunction(1e-2, 1.0)
+    c_lut.UseLogScale = 1
 
     label_text = Text()
     label_disp = Show(label_text, rv)
@@ -449,8 +513,8 @@ def frames(run, first, last, label):
             old, r = r, open_reader(nek)
             slc.Input = r
             bubble.Input = r
-            Hide(old, rv)
-            show_outline(r)
+            Hide(old, rv_in)
+            show_inset_outline(r)
             Delete(old)
             current = nek
         set_marker(t)
@@ -478,8 +542,14 @@ def frames(run, first, last, label):
             _name = label
         label_text.Text = "{}   t = {:.1f}".format(_name, t)
         rv.ViewTime = t
-        SaveScreenshot(png + ".tmp.png", layout, ImageResolution=[1618, 1000])
-        os.rename(png + ".tmp.png", png)
+        rv_in.ViewTime = t
+        tmp_main = png + ".tmp.png"
+        tmp_in = png + ".inset.tmp.png"
+        SaveScreenshot(tmp_main, layout, ImageResolution=[1618, 1000])
+        SaveScreenshot(tmp_in, rv_in, ImageResolution=[220, 280])
+        _composite_inset(tmp_main, tmp_in)
+        os.remove(tmp_in)
+        os.rename(tmp_main, png)
         print("frame {} {} t={:.4f}".format(os.path.basename(run), i, t), flush=True)
 
 

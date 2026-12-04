@@ -40,7 +40,7 @@ if [ $# -lt 2 ]; then
 fi
 time=$1
 shift
-script=$(cd "$(dirname "$0")" && pwd -P)/animate.py
+script=$(cd "$(dirname "$0")" && pwd -P)/../common/watch/animate.py
 [ -x "$PARAVIEW_BIN/pvbatch" ] || { echo "Cannot find $PARAVIEW_BIN/pvbatch"; exit 1; }
 command -v "$FFMPEG" > /dev/null || { echo "Cannot find $FFMPEG"; exit 1; }
 [ -d "$PV_SITE/numpy" ] || { echo "Cannot find numpy in $PV_SITE"; exit 1; }
