@@ -25,7 +25,7 @@ $A/tools/eo-bundle-lib.sh                  <- this directory
 $A/tools/render-ckpts.sh                   <- ../render-ckpts.sh
 $A/watch/ckpt_watch.py run_watch.sh frame_one.py animate.py   <- ../watch/
 $A/submit/.gpucheck                        <- icpx -fsycl -O2 -o .gpucheck ../gpucheck-sycl.cpp
-$A/bubble-nekRS/gpu/common/prepare-restart.sh   <- a checkout of this repo
+$A/bubble-nekRS/nekrs/common/prepare-restart.sh   <- a checkout of this repo
 $A/tools/venv                              <- python for the watcher's helpers
 ```
 
@@ -45,7 +45,7 @@ Generate and submit `bundle.pbs` with `../submit-bundle-aurora.sh`:
 
 ```bash
 PROJ_ID=nek-vf PREPARE_RESTART=1 WATCH_KEEP="20 26" \
-    gpu/common/submit-bundle-aurora.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
+    nekrs/common/submit-bundle-aurora.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
 ```
 
 Or source `eo-bundle-lib.sh` directly from a custom PBS script:
@@ -108,26 +108,26 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
 A fine mesh (Nk90, Nk135, Nk202) starts from its Nk60 parent's state at t = 20, interpolated:
 
 ```bash
-gpu/pid-mesh-sensitivity/fix-branch-par.py <study> <branch>...   # par and udf from the parent
-gpu/common/branch-start.sh build <parent case> <out>             # t = 20 checkpoint + coordinates -> start.fld
-gpu/common/branch-start.sh install <out> <branch case>...        # hard-links start.fld, writes data.csv
+nekrs/3D-pid/fix-branch-par.py <study> <branch>...   # par and udf from the parent
+nekrs/common/branch-start.sh build <parent case> <out>             # t = 20 checkpoint + coordinates -> start.fld
+nekrs/common/branch-start.sh install <out> <branch case>...        # hard-links start.fld, writes data.csv
 ```
 
 A branch's par must be its parent's except for `startFrom = start.fld+int+u+p+s`, `clsFromTls = 20`,
 `dt` and `interfaceWidthValue` (`fix-branch-par.py` rebuilds it that way; the Eo 4/20 branch folders
 staged on 11-24 had lost the parents' `pressureExtOrder = 1`). `branch-start.sh build` takes the
 parent's complete checkpoint at t = 20 from the root or any `part<N>/`, adds the coordinates of the
-first file of the same series (`gpu/common/add-coords.py`) and writes the parent's t = 20 `data.csv`
+first file of the same series (`nekrs/common/add-coords.py`) and writes the parent's t = 20 `data.csv`
 row; it rebuilds the Eo 0.25 Nk90 start file byte-identically from the Polaris Nk60 files. Submit a
 prod job with `QUEUE=prod STOP_MARGIN=900 MAX_RETRY=4 STALL_S=3600 WATCH=0 PREPARE_RESTART=1
-gpu/common/submit-bundle-aurora.sh 12:00 ...` (resubmitted until every case reaches t = 26). Try a mesh
+nekrs/common/submit-bundle-aurora.sh 12:00 ...` (resubmitted until every case reaches t = 26). Try a mesh
 that has never run in `QUEUE=debug-scaling` first.
 
 ## After a run
 
 ```bash
-gpu/common/render-ckpts.sh $A/Bo4-aurora/Nk27                   # login node, no queue slot
-MEM=10G gpu/common/local-render.sh /mnt/d/eo-study-results/aurora/Bo4-Nk27   # laptop, Nk <= 40
+nekrs/common/render-ckpts.sh $A/Bo4-aurora/Nk27                   # login node, no queue slot
+MEM=10G nekrs/common/local-render.sh /mnt/d/eo-study-results/aurora/Bo4-Nk27   # laptop, Nk <= 40
 ```
 
 Both pair each checkpoint with the coordinates file of its own series (element order differs between

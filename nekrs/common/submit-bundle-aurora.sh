@@ -3,7 +3,7 @@
 # submit several run directories as one PBS job on top of aurora/eo-bundle-lib.sh,
 # each case on its own slice of nodes with an optional per-case frame watcher and
 # stall watchdog, e.g. from the directory holding the runs:
-#   PROJ_ID=nek-vf <gpu/common>/submit-bundle-aurora.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
+#   PROJ_ID=nek-vf <nekrs/common>/submit-bundle-aurora.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
 #
 # Each spec is <dir>:<nodes>[:<keep times>[:<limit GB>]], where <keep times> (e.g.
 # "20 26", or "all" for every 0.1 checkpoint) and <limit GB> override WATCH_KEEP

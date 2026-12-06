@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Submit several run directories of a mesh study (gpu/mesh-sensitivity,
-# gpu/pid-mesh-sensitivity) as one Polaris PBS job, each case on its own set
+# nekrs/3D-pid) as one Polaris PBS job, each case on its own set
 # of nodes, e.g. from the directory holding the runs:
-#   PROJ_ID=nek-vf QUEUE=prod <gpu/common>/submit-bundle.sh 03:00 1x:7 1.5x:2 2.25x:1
+#   PROJ_ID=nek-vf QUEUE=prod <nekrs/common>/submit-bundle.sh 03:00 1x:7 1.5x:2 2.25x:1
 # The prod queue needs at least 10 nodes, which is far more than any single
 # case of these studies needs, so all meshes share one job. The case name is
 # that of the run directory's .par file (bubble3d.par: bubble3d).
