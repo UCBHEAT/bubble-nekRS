@@ -94,6 +94,9 @@ reached_end() {   # reached_end <dir>: data.csv's last t >= endTime - 1e-3
 # start_watcher <dir> <keep times> <limit GB>: render-then-prune for one case (../watch/ckpt_watch.py).
 start_watcher() {
     local d=$1 keep=$2 lim=$3 stop=$1/.watch-stop-$jobid
+    # <case>/.no-watch: no in-job watcher for this case. Every checkpoint is then kept (nothing
+    # prunes them) and the frames are rendered afterwards with ../render-ckpts.sh.
+    if [ -e "$d/.no-watch" ]; then log "watcher for $d skipped ($d/.no-watch)"; return 0; fi
     mkdir -p "$d/.watch"
     rm -f "$stop"
     WATCH_KEEP="$keep" WATCH_LIMIT_GB=$lim WATCH_MAX_PARALLEL=${WATCH_MAX_PARALLEL:-2} \
