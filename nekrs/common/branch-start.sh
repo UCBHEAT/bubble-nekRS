@@ -5,7 +5,7 @@
 #   branch-start.sh build <parent case dir> <out dir> [t]
 #       Finds the parent checkpoint at t (default 20, within 1e-3; root or part<N>/), checks it is
 #       complete (size from its header), adds the mesh coordinates from the first file of the same
-#       series (gpu/common/add-coords.py) and writes <out dir>/start.fld, plus
+#       series (nekrs/common/add-coords.py) and writes <out dir>/start.fld, plus
 #       <out dir>/data-row.csv (data.csv's header and the parent's row at t) and start.md5.
 #   branch-start.sh install <out dir> <branch case dir>...
 #       Hard-links (or copies) start.fld into each branch, writes its data.csv from data-row.csv,
@@ -15,7 +15,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 ADD=${ADD_COORDS:-$here/add-coords.py}
 PY=${PYTHON:-python3}
 
-expected_size() {   # same rule as gpu/common/prepare-restart.sh
+expected_size() {   # same rule as nekrs/common/prepare-restart.sh
     head -c 132 "$1" | awk '
         $1 ~ /^#std/ && $11 == 1 {
             tag = $12; n = 0

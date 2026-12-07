@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Frontier (Slurm) counterpart of submit-bundle.sh: submit several run
+# Frontier (Slurm) counterpart of ../polaris/submit-bundle.sh: submit several run
 # directories of a mesh study as one job, each case on its own set of nodes,
 # e.g. from the directory holding the runs:
-#   PROJ_ID=nfu106 <gpu/common>/submit-bundle-frontier.sh 02:00 0.444x:8 0.667x:3 1x:1 1.5x:1 2.25x:1
+#   PROJ_ID=nfu106 <nekrs/common>/frontier/submit-bundle.sh 02:00 0.444x:8 0.667x:3 1x:1 1.5x:1 2.25x:1
 # The case name is that of the run directory's .par file (bubble.par: bubble).
 # Batch jobs of 1-91 nodes may run for at most 2 hours (92-183 nodes: 6 h);
 # PARTITION=extended allows up to 24 h on at most 64 nodes, with one running
@@ -12,7 +12,7 @@
 # PrgEnv-gnu and gcc-native/13.2, which nekRS must have been built with.
 # The batch script is written to bundle.sbatch, the Slurm log to
 # nekRS_bundle-<jobid>.out, and each case's nekRS output to
-# <dir>/logfile-<jobid>. As in submit-bundle.sh, each case stops with a
+# <dir>/logfile-<jobid>. As in ../polaris/submit-bundle.sh, each case stops with a
 # checkpoint STOP_MARGIN seconds (default 300) before the walltime runs out
 # (BUBBLE_STOP_AT, see the case's .udf), so prepare-restart.sh continues from
 # where it stopped, and nodes that fail a HIP context check (gpucheck-hip.cpp)
@@ -156,7 +156,7 @@ export NEKRS_CACHE_BCAST=$NEKRS_CACHE_BCAST
 export MPICH_MPIIO_HINTS="*:cray_cb_write_lock_mode=2:cray_cb_nodes_multiplier=4:striping_unit=16777216:striping_factor=${striping_factor}:romio_cb_write=enable:romio_ds_write=disable:romio_no_indep_rw=true"
 
 prepare_restart=$PREPARE_RESTART
-scripts=$(cd "$(dirname "$0")" && pwd -P)
+scripts=$(cd "$(dirname "$0")/.." && pwd -P)
 gpu_per_node=$gpu_per_node
 cores_per_task=$cores_per_task
 jitc_nthreads=$NEKRS_JITC_NTHREADS
@@ -349,7 +349,7 @@ done
 exit $failed
 EOF
 
-hipcc -O2 -o .gpucheck.new "$(dirname "$0")/gpucheck-hip.cpp"
+hipcc -O2 -o .gpucheck.new "$scripts/gpucheck-hip.cpp"
 mv -f .gpucheck.new .gpucheck
 if [ $DRYRUN = 1 ]; then
     echo "DRYRUN: wrote $SFILE"

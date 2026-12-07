@@ -7,7 +7,7 @@
 #   post (ParaView 5.13.2) -> merge with the case's earlier rows -> frame (6.0.0, OSMesa).
 # The renderer's reported t is checked against the checkpoint header before the frame is kept.
 # A checkpoint whose series has no coordinates file left is reported and skipped.
-# Runs from gpu/common/ (next to watch/) or deployed at $A/tools/ with watch/ beside it.
+# Runs from nekrs/common/ (next to watch/) or deployed at $A/tools/ with watch/ beside it.
 # Elsewhere (arco) the paths come from the environment: WATCH_DIR (or RENDER_TOOLS), PPV and FPV
 # (ParaView for post and frames) and FRAME_ARGS.
 set -u

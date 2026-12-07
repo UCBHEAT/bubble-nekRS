@@ -26,7 +26,7 @@ static double domainLo[3];
 static double domainLength[3];
 static occa::memory o_trig; // cos and sin of 2 pi (x - x0)/L, for x, y and z
 
-// submit-bundle.sh sets BUBBLE_STOP_AT (seconds since the epoch) a few minutes
+// polaris/submit-bundle.sh sets BUBBLE_STOP_AT (seconds since the epoch) a few minutes
 // before the job's walltime runs out. Past it, the run ends after the next
 // step, which writes a checkpoint, by moving endTime the same way nekrs.upd
 // does, so a job doesn't lose the steps after its last regular checkpoint.

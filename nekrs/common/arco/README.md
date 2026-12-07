@@ -17,14 +17,14 @@ complete checkpoint (size from its header), stall watchdog, shared in-job frame 
 ## Deployment
 
 On arco (`R=/ibmstor/scratch/libenj/answinter26`), keep a checkout at `$R/bubble-nekRS` (providing
-`gpu/common/` and `gpu/common/watch/`, used directly by `render-ckpts.sh`), or deploy flat copies into
+`nekrs/common/` and `nekrs/common/watch/`, used directly by `render-ckpts.sh`), or deploy flat copies into
 `$R/tools/` and `$R/watch/`:
 
 * `$R/tools/`: `eo-arco-lib.sh`, `run-case.sbatch`, `submit-arco.sh`, `render-ckpts.sh`,
   `stop-at.sh`, and `mpitest` (compiled with `mpicc` from `mpitest.c`), plus `prepare-restart.sh`,
-  `branch-start.sh`, and `add-coords.py` from `gpu/common/`.
+  `branch-start.sh`, and `add-coords.py` from `nekrs/common/`.
 * `$R/watch/`: `ckpt_watch.py`, `run_watch.sh`, `frame_one.py`, and `animate.py` from
-  `gpu/common/watch/`.
+  `nekrs/common/watch/`.
 * `/ibmstor/scratch/libenj/opt/`:
   * `ParaView-5.13.3-osmesa-MPI-Linux-Python3.10-x86_64` — statistics (`pvbatch post`, `pvpython merge`)
   * `ParaView-6.0.1-MPI-Linux-Python3.12-x86_64` — frames (`--opengl-window-backend OSMesa`)

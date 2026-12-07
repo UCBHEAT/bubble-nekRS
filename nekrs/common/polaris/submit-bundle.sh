@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Submit several run directories of a mesh study (gpu/mesh-sensitivity,
-# gpu/pid-mesh-sensitivity) as one Polaris PBS job, each case on its own set
+# nekrs/3D-pid) as one Polaris PBS job, each case on its own set
 # of nodes, e.g. from the directory holding the runs:
-#   PROJ_ID=nek-vf QUEUE=prod <gpu/common>/submit-bundle.sh 03:00 1x:7 1.5x:2 2.25x:1
+#   PROJ_ID=nek-vf QUEUE=prod <nekrs/common>/polaris/submit-bundle.sh 03:00 1x:7 1.5x:2 2.25x:1
 # The prod queue needs at least 10 nodes, which is far more than any single
 # case of these studies needs, so all meshes share one job. The case name is
 # that of the run directory's .par file (bubble3d.par: bubble3d).
@@ -139,7 +139,7 @@ export MPIR_CVAR_CH4_OFI_ENABLE_RMA=0
 
 prepare_restart=$PREPARE_RESTART
 lock_file="$LOCK_FILE"
-scripts=$(cd "$(dirname "$0")" && pwd)
+scripts=$(cd "$(dirname "$0")/.." && pwd)
 gpu_per_node=$gpu_per_node
 cores_per_numa=$cores_per_numa
 jitc_nthreads=$NEKRS_JITC_NTHREADS
@@ -216,7 +216,7 @@ run_case() {
             ./.lhelper $bin --setup $casename --backend CUDA --device-id 0 --build-only $ntasks
         status=$?
         # An interpolated restart (startFrom = <file>+int) needs ldimt one larger than the number
-        # of scalars, or the last passive scalar is lost (see submit-bundle-frontier.sh): raise it
+        # of scalars, or the last passive scalar is lost (see ../frontier/submit-bundle.sh): raise it
         # in SIZE and build again.
         size=.cache/nek5000/SIZE
         if [ $status -eq 0 ] && grep -q '^startFrom *=.*+int' $casename.par && [ -f $size ]; then
@@ -259,7 +259,7 @@ done
 exit $failed
 EOF
 
-nvcc -O2 -o .gpucheck.new "$(dirname "$0")/gpucheck.cu"
+nvcc -O2 -o .gpucheck.new "$scripts/gpucheck.cu"
 mv -f .gpucheck.new .gpucheck
 if [ -n "$DEPEND" ]; then
     qsub -q $QUEUE -W depend=afterok:$DEPEND $SFILE

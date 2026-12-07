@@ -1,0 +1,34 @@
+#!/bin/bash
+#PBS -A nek-vf
+#PBS -q capacity
+#PBS -N RenderCkpts
+#PBS -l select=1
+#PBS -l walltime=10:00:00
+#PBS -l filesystems=home:eagle
+#PBS -k doe
+#PBS -j oe
+# polaris/render-ckpts.pbs: frames for the checkpoints of one or more finished cases that have none,
+# on one Polaris GPU node (Polaris's ParaView builds use EGL, which needs a GPU, so this cannot run
+# on a login node as render-ckpts.sh does on Aurora and arco). The cases render side by side, one
+# GPU each (up to 4); an Nk90 frame takes ~2 min and some tens of GB.
+#   qsub -v CASES="<case dir> <case dir>",COMMON=<nekrs/common> <nekrs/common>/polaris/render-ckpts.pbs
+# Frames already present are skipped, so a rerun picks up where an earlier job stopped. Logs:
+# <case>/.watch/render-polaris-<jobid>.out. Case folders behind a MoltenSaltReactors symlink need
+# that group: submit under `sg MoltenSaltReactors` (the job inherits it).
+# First used 2026-12-04 (job 7950075) for the Eo 0.25 and Eo 1 Nk90 branches, t = 20.1-26.0.
+set -u
+COMMON=${COMMON:-/lus/eagle/projects/nek-vf/benl/answinter26/bubble-nekRS/nekrs/common}
+export PPV=${PPV:-/soft/visualization/paraview/v5.13.1-EGL}
+export FPV=${FPV:-/soft/visualization/paraview/v6.0.1-EGL}
+export FRAME_ARGS=${FRAME_ARGS-}
+j=${PBS_JOBID%%.*}
+echo "job $PBS_JOBID on $(hostname) $(date -u): $CASES"
+i=0
+for c in $CASES; do
+    mkdir -p "$c/.watch"
+    CUDA_VISIBLE_DEVICES=$((i % 4)) bash "$COMMON/render-ckpts.sh" "$c" > "$c/.watch/render-polaris-$j.out" 2>&1 &
+    i=$((i + 1))
+done
+wait
+for c in $CASES; do echo "$c: $(tail -1 "$c/.watch/render-polaris-$j.out")"; done
+echo "done $(date -u)"

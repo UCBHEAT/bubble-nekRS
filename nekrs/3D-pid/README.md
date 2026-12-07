@@ -171,7 +171,7 @@ Runs are submitted and restarted with the job scripts in `../common` (see
 
 ```
 cd ~/answinter26/Sc1-pid
-PROJ_ID=nek-vf QUEUE=prod PREPARE_RESTART=1 <common>/submit-bundle.sh 03:00 \
+PROJ_ID=nek-vf QUEUE=prod PREPARE_RESTART=1 <common>/polaris/submit-bundle.sh 03:00 \
     0.444x:12 0.667x:4 1x:2 1.5x:1 2.25x:1
 ```
 
@@ -203,8 +203,8 @@ SC=4 PYTHON=~/answinter26/tools/venv/bin/python GMSH2NEK=~/Nek5000/bin/gmsh2nek 
 The five shared meshes come out with the element counts above; 0.296x takes
 1.5 min.
 
-Jobs are submitted with `../common/submit-bundle-frontier.sh`, the Slurm
-counterpart of submit-bundle.sh (same BUBBLE_STOP_AT clean stop,
+Jobs are submitted with `../common/frontier/submit-bundle.sh`, the Slurm
+counterpart of polaris/submit-bundle.sh (same BUBBLE_STOP_AT clean stop,
 PREPARE_RESTART and DEPEND chaining, and prepare-restart.sh; a case runs in
 one job at a time, so jobs in different partitions can be queued for the
 same run and whichever starts first runs it). Frontier
@@ -215,9 +215,9 @@ and the rest in chains of 2 h batch jobs, e.g.:
 
 ```
 cd ~/answinter26/Sc4-pid-prod
-PROJ_ID=nfu106 PARTITION=extended PREPARE_RESTART=1 <common>/submit-bundle-frontier.sh 24:00 0.296x:56 0.444x:8
-A=$(PROJ_ID=nfu106 PREPARE_RESTART=1 <common>/submit-bundle-frontier.sh 02:00 0.667x:4 1x:2 1.5x:1 2.25x:1)
-B=$(PROJ_ID=nfu106 PREPARE_RESTART=1 DEPEND=$A <common>/submit-bundle-frontier.sh 02:00 0.667x:4 1x:2 1.5x:1 2.25x:1)
+PROJ_ID=nfu106 PARTITION=extended PREPARE_RESTART=1 <common>/frontier/submit-bundle.sh 24:00 0.296x:56 0.444x:8
+A=$(PROJ_ID=nfu106 PREPARE_RESTART=1 <common>/frontier/submit-bundle.sh 02:00 0.667x:4 1x:2 1.5x:1 2.25x:1)
+B=$(PROJ_ID=nfu106 PREPARE_RESTART=1 DEPEND=$A <common>/frontier/submit-bundle.sh 02:00 0.667x:4 1x:2 1.5x:1 2.25x:1)
 ```
 
 `../common/bundle-status.sh <study dir> <jobid>...` shows the jobs' states
@@ -231,7 +231,7 @@ allow production work or job chaining there. The bringup (all six meshes,
 t = 0 to 1.3-7.9) ran in debug in its own directory, and production started
 again from t = 0. GPU-aware MPI (`NEKRS_GPU_MPI=1`, which the Polaris script
 uses) aborts the multi-node runs at startup on Frontier ("Memory access fault
-by GPU"), so submit-bundle-frontier.sh keeps nrsqsub's default of 0.
+by GPU"), so frontier/submit-bundle.sh keeps nrsqsub's default of 0.
 
 Seconds per step on Frontier nodes (8 GCDs each), over the bringup's steps 500
 to the end (t up to 1.3-7.9; `ordinary` is a step without reinitialization),
@@ -468,7 +468,7 @@ All six runs reached t = 30 (answinter26/Sc4-pid-prod on Orion). The four
 coarser runs took two 2 h batch jobs and part of a 24 h extended job on
 October 1. 0.444x and 0.296x started in that extended job, until an Orion
 outage on the night of October 1-2 killed both (0.296x with a bus error,
-while its code was mapped from Lustre; submit-bundle-frontier.sh now runs
+while its code was mapped from Lustre; frontier/submit-bundle.sh now runs
 nekRS from the nodes' NVMe). They restarted from their last checkpoints
 before the outage (t = 13 and 9) in a 12 h extended job and 2 h batch jobs
 and finished on October 4. The study used about 2,740 node-hours of fus167:
@@ -593,7 +593,7 @@ the 24 h extended job ran 0.444x and 0.296x from t = 6.3 and 5.3 to the end in
 10.5 h. Their batch chains were held while it was due, since a batch job
 running one of them when it started would have made it skip that run. One
 precompilation segfaulted in OCCA, which cost 0.667x one 2 h job (a race
-between the kernel-compile threads; submit-bundle-frontier.sh now retries a
+between the kernel-compile threads; frontier/submit-bundle.sh now retries a
 failed precompilation). The study used 1,094 node-hours of fus167. The run
 directories keep every job's checkpoints (`part<N>/`), linked in time order
 by `finish-runs.sh`.

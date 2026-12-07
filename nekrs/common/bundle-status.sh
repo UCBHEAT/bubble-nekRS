@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Progress of the cases of submit-bundle.sh (PBS, Polaris) or
-# submit-bundle-frontier.sh (Slurm, Frontier) jobs, e.g. from the directory
+# Progress of the cases of polaris/submit-bundle.sh (PBS, Polaris) or
+# frontier/submit-bundle.sh (Slurm, Frontier) jobs, e.g. from the directory
 # holding the runs:
-#   <gpu/common>/bundle-status.sh . 5580267 5580268
+#   <nekrs/common>/bundle-status.sh . 5580267 5580268
 # prints each job's state and, for every run directory with a log from one of
 # them (<dir>/logfile-<jobid>, which both scripts write), its last step, time
 # and CFL, the seconds per step over its last 1000 steps, its last Sh and any
@@ -12,7 +12,7 @@
 # With --wait <seconds> (first argument) it first blocks until one of the jobs
 # changes state, a case log shows a new error or exit status line, or the
 # given time passes, and says which, e.g. to be told when a queued job starts:
-#   <gpu/common>/bundle-status.sh --wait 7200 . 5580267
+#   <nekrs/common>/bundle-status.sh --wait 7200 . 5580267
 set -euo pipefail
 
 wait_s=0

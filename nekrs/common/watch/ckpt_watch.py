@@ -350,8 +350,14 @@ class Run:
         return True
 
     def bytes(self):
-        return sum(os.path.getsize(f) for f in glob.glob(os.path.join(self.path, '**', self.case + '0.f*'),
-                                                         recursive=True) if not os.path.islink(f))
+        # A file can vanish between the glob and the stat (e.g. the MPI-IO lock test's
+        # <case>0.fNNNNN.locktest.N on NFS); it then counts as 0.
+        def size(f):
+            try:
+                return 0 if os.path.islink(f) else os.path.getsize(f)
+            except OSError:
+                return 0
+        return sum(size(f) for f in glob.glob(os.path.join(self.path, '**', self.case + '0.f*'), recursive=True))
 
     def step(self, can_start, over_limit, final=False, wrap=False):
         """One poll. wrap=True is the job's last call: prune, but never skip (the

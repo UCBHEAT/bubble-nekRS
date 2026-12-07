@@ -3,7 +3,7 @@
 # ordinary steps and steps that also ran a TLSR or CLSR reinitialization
 # (pseudo-step lines before the step's elapsedStep line), from a given step on
 # (default 200, which skips the start-up transient), e.g.
-#   <gpu/common>/step-costs.sh 0.444x/logfile-5580267 500
+#   <nekrs/common>/step-costs.sh 0.444x/logfile-5580267 500
 # The overall mean sets the run time; the split shows how much of it the
 # level set reinitialization takes, which is latency-bound on small meshes.
 set -euo pipefail

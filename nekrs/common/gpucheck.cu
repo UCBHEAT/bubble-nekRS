@@ -1,6 +1,6 @@
 // gpucheck <expected GPUs>: creates a CUDA context on every GPU of the node
 // and prints one line, "<host> OK <n> GPUs" or "<host> BAD ...".
-// submit-bundle.sh runs it once per node so a node whose GPUs are missing or
+// polaris/submit-bundle.sh runs it once per node so a node whose GPUs are missing or
 // fail context creation (CUDA error 999) is left out instead of killing the
 // job. Always exits 0 so mpiexec keeps the other ranks.
 #include <cstdio>

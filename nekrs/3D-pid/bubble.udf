@@ -22,7 +22,7 @@
 static double sampleInterval = 0.0;
 static int sampleCount = 1;
 
-// submit-bundle.sh (gpu/common) sets BUBBLE_STOP_AT (seconds since the epoch)
+// polaris/submit-bundle.sh (nekrs/common) sets BUBBLE_STOP_AT (seconds since the epoch)
 // a few minutes before the job's walltime runs out. Past it, the run ends
 // after the next step, which writes a checkpoint, by moving endTime the same
 // way nekrs.upd does, so a job doesn't lose the steps after its last regular

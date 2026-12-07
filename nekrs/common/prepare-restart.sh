@@ -5,7 +5,7 @@
 #
 # nekRS restarts checkpoint numbering at 0, so the finished part's field
 # files and logs move to part<N>/ first. data.csv (and data-*.csv, e.g. the
-# further species of gpu/pid-mesh-sensitivity) keeps accumulating in place;
+# further species of nekrs/3D-pid) keeps accumulating in place;
 # rows written after the restart checkpoint are dropped so the restarted run
 # doesn't duplicate them.
 #
@@ -17,7 +17,7 @@ set -euo pipefail
 # expected_size <file>: the size a complete single-file nekRS field file has, from
 # its 132-byte header (header and endian tag, the element ids, then for every field
 # component the values and a per-element min/max), or nothing when the header cannot
-# say. The same rule as gpu/common/watch/ckpt_watch.py's expected_size().
+# say. The same rule as nekrs/common/watch/ckpt_watch.py's expected_size().
 expected_size() {
     { head -c 132 "$1" 2>/dev/null | awk '
         $1 ~ /^#std/ && $11 == 1 {
@@ -94,6 +94,20 @@ for dir in "$@"; do
                 awk -F, -v t="$t_restart" 'NR == 1 || $1 <= t + 6e-5' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
             done
             echo "$dir: restarting from $last (t = $t_restart) already in $lastpart"
+            exit 0
+        fi
+        # A branch that starts by interpolating a parent's state (startFrom = start.fld+int...)
+        # and hung before writing its first checkpoint has nothing of its own to restart from,
+        # but start.fld is still a valid start: keep the par line, drop the rows the dead run
+        # appended to data*.csv, and let the caller retry. Without this, run_case's retry loop
+        # ended both Eo 4 Nk135 and Nk202 for good after one hang (Aurora 9153336, 2026-12-06).
+        if grep -q '^startFrom *= *start\.fld+int' $casename.par && [ -s start.fld ]; then
+            t_restart=$(head -c 132 start.fld | awk '{print $8}')
+            for f in data.csv data-*.csv; do
+                [ -e "$f" ] || continue
+                awk -F, -v t="$t_restart" 'NR == 1 || $1 <= t + 6e-5' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+            done
+            echo "$dir: no checkpoints yet, restarting from start.fld (t = $t_restart) again"
             exit 0
         fi
         echo "$dir: no checkpoints to restart from"

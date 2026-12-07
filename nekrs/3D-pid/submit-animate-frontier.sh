@@ -13,7 +13,7 @@
 # STDThread backend: the default, Sequential, is about 10x slower) and its
 # memory. They run without MPI, one task each of one srun step: animate.py
 # reads whole checkpoints, which parallel pvbatch would split between ranks.
-#   PARTITION, QOS  as for ../common/submit-bundle-frontier.sh
+#   PARTITION, QOS  as for ../common/frontier/submit-bundle.sh
 #   PARAVIEW_BIN    ParaView's bin directory (default: ParaView 5.13.1 with
 #                   OSMesa from the Frontier software stack)
 #   FFMPEG          ffmpeg executable with libx264 (default: ffmpeg from PATH;

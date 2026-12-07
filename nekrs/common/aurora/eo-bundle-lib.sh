@@ -1,5 +1,5 @@
 # eo-bundle-lib.sh -- shared pieces of the Aurora single-bubble job scripts. Source it from a PBS
-# script (or use ../submit-bundle-aurora.sh to generate one); it defines the environment, then the
+# script (or use submit-bundle.sh to generate one); it defines the environment, then the
 # functions good_hosts, prepare, start_watcher, run_case and stop_watchers. Deployed at
 # $A/tools/eo-bundle-lib.sh on Aurora or used from nekrs/common/aurora/ in a repo checkout.
 #
@@ -94,6 +94,9 @@ reached_end() {   # reached_end <dir>: data.csv's last t >= endTime - 1e-3
 # start_watcher <dir> <keep times> <limit GB>: render-then-prune for one case (../watch/ckpt_watch.py).
 start_watcher() {
     local d=$1 keep=$2 lim=$3 stop=$1/.watch-stop-$jobid
+    # <case>/.no-watch: no in-job watcher for this case. Every checkpoint is then kept (nothing
+    # prunes them) and the frames are rendered afterwards with ../render-ckpts.sh.
+    if [ -e "$d/.no-watch" ]; then log "watcher for $d skipped ($d/.no-watch)"; return 0; fi
     mkdir -p "$d/.watch"
     rm -f "$stop"
     WATCH_KEEP="$keep" WATCH_LIMIT_GB=$lim WATCH_MAX_PARALLEL=${WATCH_MAX_PARALLEL:-2} \
@@ -168,7 +171,7 @@ run_case() {
             build $casename $ntasks
             status=$?
             # An interpolated restart (startFrom = <file>+int) needs ldimt one larger than the
-            # number of scalars (see submit-bundle-frontier.sh).
+            # number of scalars (see ../frontier/submit-bundle.sh).
             size=.cache/nek5000/SIZE
             if [ $status -eq 0 ] && grep -q '^startFrom *=.*+int' $casename.par && [ -f $size ]; then
                 nscalar=$(awk -F= '/^scalars *=/ {print split($2, a, ",")}' $casename.par)
