@@ -7,11 +7,11 @@
 #PBS -l filesystems=home:eagle
 #PBS -k doe
 #PBS -j oe
-# render-ckpts-polaris.pbs: frames for the checkpoints of one or more finished cases that have none,
+# polaris/render-ckpts.pbs: frames for the checkpoints of one or more finished cases that have none,
 # on one Polaris GPU node (Polaris's ParaView builds use EGL, which needs a GPU, so this cannot run
 # on a login node as render-ckpts.sh does on Aurora and arco). The cases render side by side, one
 # GPU each (up to 4); an Nk90 frame takes ~2 min and some tens of GB.
-#   qsub -v CASES="<case dir> <case dir>",COMMON=<this directory> render-ckpts-polaris.pbs
+#   qsub -v CASES="<case dir> <case dir>",COMMON=<nekrs/common> <nekrs/common>/polaris/render-ckpts.pbs
 # Frames already present are skipped, so a rerun picks up where an earlier job stopped. Logs:
 # <case>/.watch/render-polaris-<jobid>.out. Case folders behind a MoltenSaltReactors symlink need
 # that group: submit under `sg MoltenSaltReactors` (the job inherits it).

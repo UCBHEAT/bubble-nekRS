@@ -1,5 +1,5 @@
 // gpucheck-hip <expected GPUs>: HIP counterpart of gpucheck.cu for Frontier
-// (submit-bundle-frontier.sh). Creates a context on every GPU of the node and
+// (frontier/submit-bundle.sh). Creates a context on every GPU of the node and
 // prints one line, "<host> OK <n> GPUs" or "<host> BAD ...", so a node whose
 // GPUs are missing or fail context creation is left out instead of killing
 // the job. Always exits 0 so srun keeps the other tasks.

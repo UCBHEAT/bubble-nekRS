@@ -3,7 +3,7 @@
 # MoltenSaltReactors, with its data on MoltenSaltReactors eagle storage (2026-11-30).
 #   submit-msr.sh <case dir under $MP> <nodes> <hh:mm> <queue>
 #   e.g. submit-msr.sh Bo4-aurora/Nk60 10 72:00 preemptable
-# Uses the campaign's Polaris launcher (nekrs/common/submit-bundle.sh): GPU check,
+# Uses the campaign's Polaris launcher (nekrs/common/polaris/submit-bundle.sh): GPU check,
 # BUBBLE_STOP_AT checkpoint 5 min before the walltime, and PREPARE_RESTART=1, so a job that was
 # preempted or ran out of time continues from its newest complete checkpoint. Nothing is pruned:
 # every 0.1 checkpoint is kept for the frames (MoltenSaltReactors eagle has ~10 TB free).
@@ -23,6 +23,6 @@ export LOCK_FILE=$MP/$d/.running
 unset DEPEND CANCEL_ON_START PRUNE_KEEP || true
 s=$MP/submit/$(echo $d | tr / -)
 mkdir -p $s && cd $s
-j=$($C/submit-bundle.sh $wall $MP/$d:$n | tail -1)
+j=$($C/polaris/submit-bundle.sh $wall $MP/$d:$n | tail -1)
 echo ${j%%.*} > $MP/$d/.running
 echo "SUBMITTED ${j%%.*} $d nodes=$n walltime=$wall queue=$q"

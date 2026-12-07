@@ -1,13 +1,13 @@
 # Aurora job tooling
 
-Job library (`eo-bundle-lib.sh`) and PBS submission generator (`../submit-bundle-aurora.sh`) for
+Job library (`eo-bundle-lib.sh`) and PBS submission generator (`submit-bundle.sh`) for
 nekRS-LS single-bubble runs on Aurora (ALCF, PBS, 6 PVC GPUs and 12 ranks per node). The
 cluster-independent watcher and frame renderers live in `../watch/` and `../`.
 
 | File | Runs | Does |
 |---|---|---|
 | `eo-bundle-lib.sh` | sourced by a PBS script | environment, GPU check, per-case watchers, `run_case` with the stall watchdog |
-| `../submit-bundle-aurora.sh` | login node | generates `bundle.pbs` on top of `eo-bundle-lib.sh`, builds `.gpucheck`, calls `qsub` |
+| `submit-bundle.sh` | login node | generates `bundle.pbs` on top of `eo-bundle-lib.sh`, builds `.gpucheck`, calls `qsub` |
 | `../watch/ckpt_watch.py` | in the job, one per case | renders every checkpoint, then deletes it (render-then-prune); `--cut-csv` trims CSVs per frame |
 | `../watch/run_watch.sh` | in the job | starts `ckpt_watch.py` with ffmpeg on the path and core dumps off |
 | `../watch/frame_one.py` | pvbatch, per checkpoint | statistics and/or frame of one staged checkpoint with `animate.py` |
@@ -17,7 +17,7 @@ cluster-independent watcher and frame renderers live in `../watch/` and `../`.
 
 ## Deployment
 
-Run directly from a checkout of this repo via `../submit-bundle-aurora.sh`, or deploy under
+Run directly from a checkout of this repo via `submit-bundle.sh`, or deploy under
 `A=/lus/flare/projects/nek-vf/benl/answinter26`:
 
 ```
@@ -41,11 +41,11 @@ on the compute nodes) and 6.0.0 with OSMesa for the frames (through EGL it hangs
 
 ## A job
 
-Generate and submit `bundle.pbs` with `../submit-bundle-aurora.sh`:
+Generate and submit `bundle.pbs` with `submit-bundle.sh`:
 
 ```bash
 PROJ_ID=nek-vf PREPARE_RESTART=1 WATCH_KEEP="20 26" \
-    nekrs/common/submit-bundle-aurora.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
+    nekrs/common/aurora/submit-bundle.sh 30:00 Bo20-aurora/Nk60:12 Bo4-aurora/Nk60:3
 ```
 
 Or source `eo-bundle-lib.sh` directly from a custom PBS script:
@@ -77,7 +77,7 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
   point) and the `WATCH_KEEP` times. In earlier jobs' `part<N>/` (also ones a watchdog restart
   creates mid-job) a checkpoint goes only if its frame exists; the part's coordinates file stays
   while anything in the part does. For small checkpoints pass `WATCH_KEEP=all` (e.g.
-  `<dir>:<nodes>:all:50` in `submit-bundle-aurora.sh`) to keep every 0.1 time.
+  `<dir>:<nodes>:all:50` in `submit-bundle.sh`) to keep every 0.1 time.
 * **A failed render keeps its checkpoint.** After `WATCH_FAIL_ALARM` (3) failures in a row the
   watcher writes `<case>/.watch/RENDER_FAILING`, which the campaign monitor reports; render the
   kept checkpoints later with `render-ckpts.sh`.
@@ -120,7 +120,7 @@ parent's complete checkpoint at t = 20 from the root or any `part<N>/`, adds the
 first file of the same series (`nekrs/common/add-coords.py`) and writes the parent's t = 20 `data.csv`
 row; it rebuilds the Eo 0.25 Nk90 start file byte-identically from the Polaris Nk60 files. Submit a
 prod job with `QUEUE=prod STOP_MARGIN=900 MAX_RETRY=4 STALL_S=3600 WATCH=0 PREPARE_RESTART=1
-nekrs/common/submit-bundle-aurora.sh 12:00 ...` (resubmitted until every case reaches t = 26). Try a mesh
+nekrs/common/aurora/submit-bundle.sh 12:00 ...` (resubmitted until every case reaches t = 26). Try a mesh
 that has never run in `QUEUE=debug-scaling` first.
 
 ## After a run

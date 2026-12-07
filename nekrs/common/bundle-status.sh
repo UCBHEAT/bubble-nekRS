@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Progress of the cases of submit-bundle.sh (PBS, Polaris) or
-# submit-bundle-frontier.sh (Slurm, Frontier) jobs, e.g. from the directory
+# Progress of the cases of polaris/submit-bundle.sh (PBS, Polaris) or
+# frontier/submit-bundle.sh (Slurm, Frontier) jobs, e.g. from the directory
 # holding the runs:
 #   <nekrs/common>/bundle-status.sh . 5580267 5580268
 # prints each job's state and, for every run directory with a log from one of

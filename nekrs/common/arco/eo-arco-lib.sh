@@ -173,7 +173,7 @@ run_case() {
             build $casename $n
             status=$?
             # An interpolated restart (startFrom = <file>+int) needs ldimt one larger than the number
-            # of scalars (see ../submit-bundle-frontier.sh).
+            # of scalars (see ../frontier/submit-bundle.sh).
             size=.cache/nek5000/SIZE
             if [ $status -eq 0 ] && grep -q '^startFrom *=.*+int' $casename.par && [ -f $size ]; then
                 nscalar=$(awk -F= '/^scalars *=/ {print split($2, a, ",")}' $casename.par)

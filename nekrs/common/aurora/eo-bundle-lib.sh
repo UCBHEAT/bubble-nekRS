@@ -1,5 +1,5 @@
 # eo-bundle-lib.sh -- shared pieces of the Aurora single-bubble job scripts. Source it from a PBS
-# script (or use ../submit-bundle-aurora.sh to generate one); it defines the environment, then the
+# script (or use submit-bundle.sh to generate one); it defines the environment, then the
 # functions good_hosts, prepare, start_watcher, run_case and stop_watchers. Deployed at
 # $A/tools/eo-bundle-lib.sh on Aurora or used from nekrs/common/aurora/ in a repo checkout.
 #
@@ -171,7 +171,7 @@ run_case() {
             build $casename $ntasks
             status=$?
             # An interpolated restart (startFrom = <file>+int) needs ldimt one larger than the
-            # number of scalars (see submit-bundle-frontier.sh).
+            # number of scalars (see ../frontier/submit-bundle.sh).
             size=.cache/nek5000/SIZE
             if [ $status -eq 0 ] && grep -q '^startFrom *=.*+int' $casename.par && [ -f $size ]; then
                 nscalar=$(awk -F= '/^scalars *=/ {print split($2, a, ",")}' $casename.par)
