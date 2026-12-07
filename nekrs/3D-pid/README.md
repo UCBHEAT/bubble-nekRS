@@ -147,9 +147,9 @@ given value; `psiSnap = 0`, `farFieldClean`, `rhoSplittingFilter` and
 The meshes need a python with gmsh and numpy, and gmsh2nek:
 
 ```
-python3 -m venv --system-site-packages ~/answinter26/tools/gmsh-venv   # conda python
-~/answinter26/tools/gmsh-venv/bin/pip install --pre -i https://gmsh.info/python-packages-dev-nox "gmsh==4.15.0.dev1+nox"
-cd ~/Nek5000/tools && bin_nek_tools=~/answinter26/tools ./maketools gmsh2nek
+python3 -m venv --system-site-packages ~/<campaign-name>/tools/gmsh-venv   # conda python
+~/<campaign-name>/tools/gmsh-venv/bin/pip install --pre -i https://gmsh.info/python-packages-dev-nox "gmsh==4.15.0.dev1+nox"
+cd ~/Nek5000/tools && bin_nek_tools=~/<campaign-name>/tools ./maketools gmsh2nek
 ```
 
 (The PyPI `gmsh` wheel needs libGLU, which the Polaris login nodes lack; the
@@ -157,8 +157,8 @@ cd ~/Nek5000/tools && bin_nek_tools=~/answinter26/tools ./maketools gmsh2nek
 with, does not.) Then
 
 ```
-PYTHON=~/answinter26/tools/gmsh-venv/bin/python GMSH2NEK=~/answinter26/tools/gmsh2nek \
-    ./setup-runs.sh ~/answinter26/Sc1-pid
+PYTHON=~/<campaign-name>/tools/gmsh-venv/bin/python GMSH2NEK=~/<campaign-name>/tools/gmsh2nek \
+    ./setup-runs.sh ~/<campaign-name>/Sc1-pid
 ```
 
 makes the five run directories (name:Nk:dt:checkpointInterval specs select
@@ -170,7 +170,7 @@ Runs are submitted and restarted with the job scripts in `../common` (see
 `../mesh-sensitivity/README.md`), e.g.
 
 ```
-cd ~/answinter26/Sc1-pid
+cd ~/<campaign-name>/Sc1-pid
 PROJ_ID=nek-vf QUEUE=prod PREPARE_RESTART=1 <common>/polaris/submit-bundle.sh 03:00 \
     0.444x:12 0.667x:4 1x:2 1.5x:1 2.25x:1
 ```
@@ -193,10 +193,10 @@ login nodes:
 
 ```
 module load cray-python/3.11.7
-python3 -m venv ~/answinter26/tools/venv
-~/answinter26/tools/venv/bin/pip install "gmsh==4.15.*" numpy
-SC=4 PYTHON=~/answinter26/tools/venv/bin/python GMSH2NEK=~/Nek5000/bin/gmsh2nek \
-    ./setup-runs.sh ~/answinter26/Sc4-pid-prod 2.25x:12:1e-4:0.5 1.5x:18:1e-4:0.5 \
+python3 -m venv ~/<campaign-name>/tools/venv
+~/<campaign-name>/tools/venv/bin/pip install "gmsh==4.15.*" numpy
+SC=4 PYTHON=~/<campaign-name>/tools/venv/bin/python GMSH2NEK=~/Nek5000/bin/gmsh2nek \
+    ./setup-runs.sh ~/<campaign-name>/Sc4-pid-prod 2.25x:12:1e-4:0.5 1.5x:18:1e-4:0.5 \
     1x:27:1e-4:0.5 0.667x:40:5e-5:1 0.444x:60:2.5e-5:1 0.296x:90:1.25e-5:1
 ```
 
@@ -214,7 +214,7 @@ a second extended job waits for the first and accrues priority meanwhile)
 and the rest in chains of 2 h batch jobs, e.g.:
 
 ```
-cd ~/answinter26/Sc4-pid-prod
+cd ~/<campaign-name>/Sc4-pid-prod
 PROJ_ID=nfu106 PARTITION=extended PREPARE_RESTART=1 <common>/frontier/submit-bundle.sh 24:00 0.296x:56 0.444x:8
 A=$(PROJ_ID=nfu106 PREPARE_RESTART=1 <common>/frontier/submit-bundle.sh 02:00 0.667x:4 1x:2 1.5x:1 2.25x:1)
 B=$(PROJ_ID=nfu106 PREPARE_RESTART=1 DEPEND=$A <common>/frontier/submit-bundle.sh 02:00 0.667x:4 1x:2 1.5x:1 2.25x:1)
@@ -255,13 +255,13 @@ production: 0.048, 0.074, 0.096 and 0.070 s per step from 2.25x to 0.667x).
 `submit-animate-frontier.sh` is the Slurm counterpart of submit-animate.sh
 (post.csv and animation.mp4, see Output), with ParaView 5.13.1 (OSMesa) from
 the Frontier software stack. Its Python has no numpy, so PV_SITE names a
-directory with one (`pip install --target ~/answinter26/tools/pv-site
+directory with one (`pip install --target ~/<campaign-name>/tools/pv-site
 'numpy<2'` with cray-python/3.11.7), and Frontier has no ffmpeg, so FFMPEG
 names a static build:
 
 ```
-cd ~/answinter26/Sc4-pid-prod
-PROJ_ID=nfu106 FFMPEG=~/answinter26/tools/ffmpeg PV_SITE=~/answinter26/tools/pv-site \
+cd ~/<campaign-name>/Sc4-pid-prod
+PROJ_ID=nfu106 FFMPEG=~/<campaign-name>/tools/ffmpeg PV_SITE=~/<campaign-name>/tools/pv-site \
     <dir>/submit-animate-frontier.sh 01:00 \
     "2.25x:2:Sc = 4, 2.25x Kolmogorov (3887 elements)" ... \
     "0.296x:4:Sc = 4, 0.296x Kolmogorov (441864 elements)"
@@ -562,8 +562,8 @@ finest meshes of the Sc = 1 and 4 studies, Sh averaged over t = 10-15 is
 within 0.03% of its t = 10-30 mean (see Run length). The runs come from
 
 ```
-SC=20 END_TIME=15 PYTHON=~/answinter26/tools/venv/bin/python GMSH2NEK=~/Nek5000/bin/gmsh2nek \
-    ./setup-runs.sh ~/answinter26/Sc20-pid-prod 2.25x:12:1e-4:0.5 1.5x:18:1e-4:0.5 \
+SC=20 END_TIME=15 PYTHON=~/<campaign-name>/tools/venv/bin/python GMSH2NEK=~/Nek5000/bin/gmsh2nek \
+    ./setup-runs.sh ~/<campaign-name>/Sc20-pid-prod 2.25x:12:1e-4:0.5 1.5x:18:1e-4:0.5 \
     1x:27:1e-4:0.5 0.667x:40:5e-5:1 0.444x:60:2.5e-5:1 0.296x:90:1.25e-5:1
 ```
 
@@ -577,7 +577,7 @@ eps = 0.0063492, dt = 6.25e-6; the mesh takes 6 min and 11.5 GB):
 
 ```
 SC=20 SPECIES="100 1150" END_TIME=15 MAX_ELEMENTS=2000000 MAX_MEMORY_GB=48 PYTHON=... GMSH2NEK=... \
-    ./setup-runs.sh ~/answinter26/Sc20-pid-prod 0.198x:135:6.25e-6:1
+    ./setup-runs.sh ~/<campaign-name>/Sc20-pid-prod 0.198x:135:6.25e-6:1
 ```
 
 It carries the Sc = 100 and 1150 species of the Sc = 100 study from t = 0
@@ -713,9 +713,9 @@ Sc = 20 thereby also gets 0.132x and 0.088x. Sc = 1150 (boundary layer
 on these meshes; its trend shows how far the study's compute is from it.
 
 ```
-SC=20 SPECIES="100 1150" END_TIME=13 FROM=~/answinter26/Sc20-pid-prod/0.198x START=10 \
+SC=20 SPECIES="100 1150" END_TIME=13 FROM=~/<campaign-name>/Sc20-pid-prod/0.198x START=10 \
     MAX_ELEMENTS=7000000 MAX_MEMORY_GB=96 PYTHON=... GMSH2NEK=... \
-    ./setup-runs.sh ~/answinter26/Sc100-pid-prod 0.132x:202:3.125e-6:1:135 0.088x:304:1.5625e-6:1:135
+    ./setup-runs.sh ~/<campaign-name>/Sc100-pid-prod 0.132x:202:3.125e-6:1:135 0.088x:304:1.5625e-6:1:135
 ```
 
 Estimated cost (the step-cost model of Running on Frontier, +12% for the two
@@ -920,7 +920,7 @@ from rest to t = 15 on a mesh named Nk27 (28,750 elements):
 
 ```
 RE=654.6 WE=10.67 R_IFACE=1.0 R_WAKE=1.0 END_TIME=15 PYTHON=... GMSH2NEK=... \
-    ./setup-runs.sh ~/answinter26/Bo4-pid-pilot Nk27:27:1e-4:0.5
+    ./setup-runs.sh ~/<campaign-name>/Bo4-pid-pilot Nk27:27:1e-4:0.5
 ```
 
 It ran in two debug jobs on 16 nodes (0.07 s per step), plus two failed
@@ -1000,8 +1000,8 @@ below). The runs were set up by
 
 ```
 SC=1 SPECIES="4" RE=654.6 WE=10.67 R_IFACE=1.0 R_WAKE=1.0 END_TIME=25 \
-    FROM=~/answinter26/Bo4-pid-pilot/Nk27 START=15 PYTHON=... GMSH2NEK=... \
-    ./setup-runs.sh ~/answinter26/Bo4-sc4-pilot Nk27:27:1e-4:0.5 \
+    FROM=~/<campaign-name>/Bo4-pid-pilot/Nk27 START=15 PYTHON=... GMSH2NEK=... \
+    ./setup-runs.sh ~/<campaign-name>/Bo4-sc4-pilot Nk27:27:1e-4:0.5 \
     Nk40:40:5e-5:0.5 Nk60:60:2.5e-5:0.5
 ```
 
@@ -1077,7 +1077,7 @@ and Nk60 and ran to t = 18:
 
 ```
 SC=1 SPECIES="4" RE=654.6 WE=10.67 R_IFACE=1.0 R_WAKE=1.0 END_TIME=18 MAX_MEMORY_GB=24 \
-    PYTHON=... GMSH2NEK=... ./setup-runs.sh ~/answinter26/Bo4-sc4-pilot Nk90:90:1.25e-5:0.5
+    PYTHON=... GMSH2NEK=... ./setup-runs.sh ~/<campaign-name>/Bo4-sc4-pilot Nk90:90:1.25e-5:0.5
 ```
 
 then by hand, as the pilot's directory is now only on the nfu106 mirror:
@@ -1131,10 +1131,10 @@ checkpoint instead and ran to t = 11, and the two are compared over t =
 
 ```
 SC=1 SPECIES="4" RE=2189 WE=53.33 R_IFACE=1.25 R_WAKE=1.25 END_TIME=20 PYTHON=... GMSH2NEK=... \
-    ./setup-runs.sh ~/answinter26/Bo20-pid-prod Nk60:60:2.5e-5:0.5
+    ./setup-runs.sh ~/<campaign-name>/Bo20-pid-prod Nk60:60:2.5e-5:0.5
 SC=1 SPECIES="4" RE=2189 WE=53.33 R_IFACE=1.25 R_WAKE=1.25 END_TIME=11 \
-    FROM=~/answinter26/Bo20-pid-prod/Nk60 START=10 MAX_MEMORY_GB=24 PYTHON=... GMSH2NEK=... \
-    ./setup-runs.sh ~/answinter26/Bo20-pid-prod Nk90:90:1.25e-5:0.5
+    FROM=~/<campaign-name>/Bo20-pid-prod/Nk60 START=10 MAX_MEMORY_GB=24 PYTHON=... GMSH2NEK=... \
+    ./setup-runs.sh ~/<campaign-name>/Bo20-pid-prod Nk90:90:1.25e-5:0.5
 ```
 
 with `pressureExtOrder = 1` and `traceVelocity = 8` added to [CASEDATA], as

@@ -17,20 +17,15 @@ cluster-independent watcher and frame renderers live in `../watch/` and `../`.
 
 ## Deployment
 
-Run directly from a checkout of this repo via `submit-bundle.sh`, or deploy under
-`A=/lus/flare/projects/nek-vf/benl/answinter26`:
-
-```
-$A/tools/eo-bundle-lib.sh                  <- this directory
-$A/tools/render-ckpts.sh                   <- ../render-ckpts.sh
-$A/watch/ckpt_watch.py run_watch.sh frame_one.py animate.py   <- ../watch/
-$A/submit/.gpucheck                        <- icpx -fsycl -O2 -o .gpucheck ../gpucheck-sycl.cpp
-$A/bubble-nekRS/nekrs/common/prepare-restart.sh   <- a checkout of this repo
-$A/tools/venv                              <- python for the watcher's helpers
-```
+Run straight from a checkout of this repo (on Aurora `$A/bubble-nekRS`, with
+`A=/lus/flare/projects/nek-vf/benl/<campaign-name>`): `submit-bundle.sh` points the job at this
+checkout's `eo-bundle-lib.sh`, `../prepare-restart.sh` and `../watch/`, and builds `.gpucheck` from
+`../gpucheck-sycl.cpp` in the submit directory. To change the tooling, merge to master and
+`git pull` the checkout. `$A/tools/venv` (python with gmsh) and `$A/tools/gmsh2nek` are the only
+other pieces kept on Aurora.
 
 Since 2026-11-30 the case folders themselves live in MoltenSaltReactors storage,
-`/lus/flare/projects/MoltenSaltReactors/benl/answinter26`, and `$A/Bo*-aurora` are symlinks to them
+`/lus/flare/projects/MoltenSaltReactors/benl/<campaign-name>`, and `$A/Bo*-aurora` are symlinks to them
 (nek-vf's 2 TB was full). A login session opened before a group membership was granted lacks that
 group: run anything that touches those paths under `sg MoltenSaltReactors -c '...'`. Jobs get the
 group at start.
@@ -94,7 +89,14 @@ Several cases share a job by giving each `run_case` its own slice of `hosts` and
   4-11 h apart, cause unknown). `run_case` kills it, moves the log to `stalled-<job>-<try>/`, runs
   `prepare-restart.sh` (the stalled series goes to `part<N>/`, `restart.fld` to its newest complete
   checkpoint, `data*.csv` trimmed to the restart time) and starts again, up to `MAX_RETRY` times
-  while more than `MIN_LEFT_S` of walltime is left. Only a hang is retried, not a crash.
+  while more than `MIN_LEFT_S` of walltime is left. Only a hang is retried, not a crash; MPICH's own
+  hang detector aborting the run with "Progress TIMEOUT" counts as a hang.
+* **Environment = ALCF's nrsqsub** (github.com/Nek5000/nekRS_HPCsupport, `Aurora/nrsqsub`): the
+  default PE modules plus `cmake`, `FI_CXI_RX_MATCH_MODE=hybrid`, `UR_L0_USE_COPY_ENGINE=0`,
+  `NEKRS_CACHE_BCAST=1` with `NEKRS_LOCAL_TMP_DIR=/tmp/`, the `.romio_hint` MPI-IO hints, plain
+  `mpiexec` and its CPU bind list (cores 1-100, skipping core 0 and 49-52). Until 2026-12-07 the
+  library added 11 `FI_CXI_*`/`FI_MR_CACHE_*` settings, `--no-vni`, `MPIR_CVAR_PROGRESS_TIMEOUT=0`
+  and a bind list with core 0 and the hyperthreads; the mid-step MPI hangs happened under that.
 * The longest legitimate log silence is a checkpoint write: about 130 s for a 13.5 GB Eo 20 Nk60
   file, so `STALL_S = 1200` leaves a wide margin. A branch mesh's interpolated start can be silent
   much longer, so the branch jobs use `STALL_S = 3600`.

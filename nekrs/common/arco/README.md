@@ -16,7 +16,7 @@ complete checkpoint (size from its header), stall watchdog, shared in-job frame 
 
 ## Deployment
 
-On arco (`R=/ibmstor/scratch/libenj/answinter26`), keep a checkout at `$R/bubble-nekRS` (providing
+On arco (`R=/ibmstor/scratch/libenj/<campaign-name>`), keep a checkout at `$R/bubble-nekRS` (providing
 `nekrs/common/` and `nekrs/common/watch/`, used directly by `render-ckpts.sh`), or deploy flat copies into
 `$R/tools/` and `$R/watch/`:
 
