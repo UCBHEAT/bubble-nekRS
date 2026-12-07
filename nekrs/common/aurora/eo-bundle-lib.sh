@@ -26,26 +26,24 @@ module list 2>&1
 ulimit -s unlimited
 ulimit -c 0                     # cores from 100s of ranks fill the home quota
 
-export MPIR_CVAR_PROGRESS_TIMEOUT=0
-export FI_CXI_RDZV_THRESHOLD=16384
-export FI_CXI_RDZV_EAGER_SIZE=2048
-export FI_CXI_DEFAULT_CQ_SIZE=131072
-export FI_CXI_DEFAULT_TX_SIZE=1024
-export FI_CXI_OFLOW_BUF_SIZE=12582912
-export FI_CXI_OFLOW_BUF_COUNT=3
-export FI_CXI_REQ_BUF_MIN_POSTED=6
-export FI_CXI_REQ_BUF_SIZE=12582912
-export FI_MR_CACHE_MAX_SIZE=-1
-export FI_MR_CACHE_MAX_COUNT=524288
-export FI_CXI_REQ_BUF_MAX_CACHED=0
-export FI_CXI_RX_MATCH_MODE=hybrid
+# Environment of ALCF's nekRS launcher for Aurora, nrsqsub (github.com/Nek5000/nekRS_HPCsupport,
+# Aurora/nrsqsub, 18bf390e). Our earlier extra FI_CXI_*/FI_MR_CACHE_* settings, mpiexec --no-vni,
+# MPIR_CVAR_PROGRESS_TIMEOUT=0 and a CPU bind list that included core 0 are gone; the run stalls of
+# 2026-11/12 were mid-step MPI hangs (MPI_Allreduce, oogs) under that environment.
+export TZ='/usr/share/zoneinfo/US/Central'
+export FI_CXI_RX_MATCH_MODE=hybrid          # required by parRSB
+export UR_L0_USE_COPY_ENGINE=0              # nrsqsub: workaround for a Level Zero runtime bug
+export NEKRS_CACHE_BCAST=${NEKRS_CACHE_BCAST:-1}   # JIT cache broadcast to node-local /tmp
+export NEKRS_LOCAL_TMP_DIR=/tmp/
+export ROMIO_HINTS=.romio_hint              # relative to the case directory (written by run_case)
+export MPICH_MPIIO_STATS=1
 export NEKRS_HOME=${NEKRS_HOME:-/home/benl/.local/nekrs-ls-a48ee9fc5}
 export NEKRS_GPU_MPI=0
 export MPICH_GPU_SUPPORT_ENABLED=0
 export OCCA_DPCPP_COMPILER_FLAGS="-O3 -fsycl -fsycl-targets=intel_gpu_pvc -ftarget-register-alloc-mode=pvc:auto -fma"
 
 ranks_per_node=12
-cpu_bind_list=0-7,104-111:8-15,112-119:16-23,120-127:24-31,128-135:32-39,136-143:40-47,144-151:52-59,156-163:60-67,164-171:68-75,172-179:76-83,180-187:84-91,188-195:92-99,196-203
+cpu_bind_list=1-8:9-16:17-24:25-32:33-40:41-48:53-60:61-68:69-76:77-84:85-92:93-100   # nrsqsub
 jitc_nthreads=8
 bin=$NEKRS_HOME/bin/nekrs
 jobid=${PBS_JOBID%%.*}
@@ -62,7 +60,7 @@ good_hosts() {
     mapfile -t all < <(awk '!seen[$0]++' "$PBS_NODEFILE")
     # timeout: a node whose Level Zero set-up hangs (rather than erroring) would otherwise hold the
     # whole job here for its walltime without a single step.
-    (cd "$gpucheck_dir" && timeout 300 mpiexec --no-vni -n ${#all[@]} -ppn 1 ./.gpucheck 6 > "gpucheck-$jobid" 2>&1 || true)
+    (cd "$gpucheck_dir" && timeout 300 mpiexec -n ${#all[@]} -ppn 1 ./.gpucheck 6 > "gpucheck-$jobid" 2>&1 || true)
     hosts=()
     for h in "${all[@]}"; do
         grep -q "^${h%%.*} OK" "$gpucheck_dir/gpucheck-$jobid" && hosts+=("$h")
@@ -121,7 +119,7 @@ build() {
     local casename=$1 ntasks=$2 attempt status=1
     for attempt in 1 2; do
         log "precompilation"
-        NEKRS_JITC_NTHREADS=$jitc_nthreads mpiexec --no-vni --hostfile build-nodes-$jobid \
+        NEKRS_JITC_NTHREADS=$jitc_nthreads mpiexec --hostfile build-nodes-$jobid \
             -n $ranks_per_node -ppn $ranks_per_node --cpu-bind=list:$cpu_bind_list \
             ./.lhelper $bin --setup $casename --backend dpcpp --device-id 0 --build-only $ntasks
         status=$?
@@ -134,7 +132,7 @@ build() {
 # run_watched <case> <ranks>: the run, killed if its log stops changing for STALL_S (returns 124).
 run_watched() {
     local casename=$1 ntasks=$2 pid now age
-    mpiexec --no-vni --hostfile nodes-$jobid \
+    mpiexec --hostfile nodes-$jobid \
         -n $ntasks -ppn $ranks_per_node --cpu-bind=list:$cpu_bind_list \
         ./.lhelper $bin --setup $casename --backend dpcpp --device-id 0 &
     pid=$!
@@ -160,6 +158,16 @@ run_case() {
     local ntasks=$((n * ranks_per_node)) status=1 try size nscalar ldimt
     cd $dir || { log "run_case: cannot cd to $dir"; return 1; }
     echo $jobid > .running
+    # nrsqsub's MPI-IO hints (ROMIO_HINTS above). Its striping (16 x 2 MB) applies to files MPI-IO
+    # creates, so a case folder striped wider with lfs setstripe keeps its own layout instead.
+    local sc ss
+    sc=$(lfs getstripe -d -c . 2>/dev/null | awk 'NF {print $1; exit}')
+    ss=$(lfs getstripe -d -S . 2>/dev/null | awk 'NF {print $1; exit}')
+    if ! [[ "$sc" =~ ^-?[0-9]+$ && "$ss" =~ ^[0-9]+$ ]] || [ "$sc" -ge 0 -a "$sc" -le 16 ]; then
+        sc=16 ss=2097152
+    fi
+    printf '%s\n' 'romio_cb_write enable' 'romio_cb_read enable' 'cb_buffer_size 16777216' \
+        'cb_config_list *:8' "striping_unit $ss" "striping_factor $sc" > .romio_hint
     for try in $(seq 0 $MAX_RETRY); do
         # Hostfiles are (re)written for every attempt: prepare-restart.sh moves the root's
         # nodes-* into part<N>/ with the stalled series (9134627's Bo20 retry died of that).
@@ -187,6 +195,12 @@ run_case() {
                 log "actual run"
                 run_watched $casename $ntasks
                 status=$?
+                # MPICH's own hang detector (default MPIR_CVAR_PROGRESS_TIMEOUT) aborts the run
+                # with "Progress TIMEOUT": treat it like a watchdog stall, so it is retried.
+                if [ $status -ne 0 ] && [ $status -ne 124 ] && grep -q 'Progress TIMEOUT' logfile-$jobid; then
+                    log "MPI progress timeout, treated as a stall"
+                    status=124
+                fi
             fi
             log "exit status $status"
         } >> logfile-$jobid 2>&1
