@@ -18,14 +18,14 @@ cluster-independent watcher and frame renderers live in `../watch/` and `../`.
 ## Deployment
 
 Run straight from a checkout of this repo (on Aurora `$A/bubble-nekRS`, with
-`A=/lus/flare/projects/nek-vf/benl/answinter26`): `submit-bundle.sh` points the job at this
+`A=/lus/flare/projects/nek-vf/benl/<campaign-name>`): `submit-bundle.sh` points the job at this
 checkout's `eo-bundle-lib.sh`, `../prepare-restart.sh` and `../watch/`, and builds `.gpucheck` from
 `../gpucheck-sycl.cpp` in the submit directory. To change the tooling, merge to master and
 `git pull` the checkout. `$A/tools/venv` (python with gmsh) and `$A/tools/gmsh2nek` are the only
 other pieces kept on Aurora.
 
 Since 2026-11-30 the case folders themselves live in MoltenSaltReactors storage,
-`/lus/flare/projects/MoltenSaltReactors/benl/answinter26`, and `$A/Bo*-aurora` are symlinks to them
+`/lus/flare/projects/MoltenSaltReactors/benl/<campaign-name>`, and `$A/Bo*-aurora` are symlinks to them
 (nek-vf's 2 TB was full). A login session opened before a group membership was granted lacks that
 group: run anything that touches those paths under `sg MoltenSaltReactors -c '...'`. Jobs get the
 group at start.

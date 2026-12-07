@@ -65,12 +65,12 @@ Kolmogorov scale is 2x the Batchelor scale.
 ## Running on Polaris
 
 Create the run directories and meshes (genbox must be on PATH; the finer
-meshes need genbox built with MAXNEL >= 2*Nelx^3, e.g. answinter26/tools/
+meshes need genbox built with MAXNEL >= 2*Nelx^3, e.g. <campaign-name>/tools/
 genbox-maxnel1.5M):
 
 ```
-./setup-runs.sh ~/answinter26/Sc1
-GENBOX=~/answinter26/tools/genbox-maxnel1.5M ./setup-runs.sh ~/answinter26/Sc1 \
+./setup-runs.sh ~/<campaign-name>/Sc1
+GENBOX=~/<campaign-name>/tools/genbox-maxnel1.5M ./setup-runs.sh ~/<campaign-name>/Sc1 \
     0.667x:40:5e-5:0.5 0.444x:60:2.5e-5:0.5 0.296x:90:1.25e-5:0.25
 ```
 
@@ -79,7 +79,7 @@ SC, e.g. the Sc = 4 study on the three meshes that bracket convergence at
 Sc = 1:
 
 ```
-SC=4 GENBOX=~/answinter26/tools/genbox-maxnel1.5M ./setup-runs.sh ~/answinter26/Sc4 \
+SC=4 GENBOX=~/<campaign-name>/tools/genbox-maxnel1.5M ./setup-runs.sh ~/<campaign-name>/Sc4 \
     1x:27:1e-4:0.1 0.667x:40:5e-5:0.5 0.444x:60:2.5e-5:0.5
 ```
 
@@ -90,7 +90,7 @@ as `<common>/` below. The first three meshes are small compared to the
 on its own nodes:
 
 ```
-cd ~/answinter26/Sc1
+cd ~/<campaign-name>/Sc1
 PROJ_ID=nek-vf QUEUE=prod <common>/polaris/submit-bundle.sh 03:00 1x:7 1.5x:2 2.25x:1
 ```
 
@@ -127,7 +127,7 @@ A single run can also be submitted with nrsqsub_polaris, e.g. for bringup in
 the debug queue (without BUBBLE_STOP_AT):
 
 ```
-cd ~/answinter26/Sc1-debug/2.25x
+cd ~/<campaign-name>/Sc1-debug/2.25x
 QUEUE=debug PROJ_ID=nek-vf nrsqsub_polaris bubble3d.par 1 1:00
 ```
 
