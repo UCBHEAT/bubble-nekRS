@@ -82,7 +82,7 @@ dest=$1
 shift
 specs=("$@")
 if [ ${#specs[@]} -eq 0 ]; then
-    specs=(2.25x:12:1e-4:0.5 1.5x:18:1e-4:0.5 1x:27:1e-4:0.5 0.667x:40:5e-5:1 0.444x:60:2.5e-5:1)
+    specs=(2.25x:12:1e-4:1 1.5x:18:1e-4:1 1x:27:1e-4:1 0.667x:40:5e-5:1 0.444x:60:2.5e-5:1)
 fi
 
 mkdir -p "$dest/common"
@@ -183,7 +183,7 @@ for spec in "${specs[@]}"; do
         echo "$dir: mesh only, $("${PYTHON:-python3}" -c "import json, sys; print(json.load(open(sys.argv[1]))['n_elements'])" "$dir/bubble.plan.json") elements"
         continue
     fi
-    cp "$src"/{bubble.udf,bubble.oudf,bubble.usr,customhooks.hpp,util.hpp} "$dir"/
+    cp "$src"/{bubble.udf,bubble.oudf,bubble.usr,customhooks.hpp,util.hpp,isoSurface.hpp,isoSurface.okl} "$dir"/
     sed -e "s/^static double Sc = .*/static double Sc = $SC;/" -e "s/(Sc=[0-9.]*)/(Sc=$SC)/" \
         ${RE:+-e "s/^static double Re = .*/static double Re = $RE; \/\/ setup-runs.sh RE/"} \
         ${WE:+-e "s/^static double We = .*/static double We = $WE; \/\/ setup-runs.sh WE/"} \

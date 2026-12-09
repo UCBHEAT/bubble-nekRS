@@ -1,11 +1,14 @@
 #ifdef __okl__
 
 #include "bubble.oudf"
+#include "isoSurface.okl"
 
 #endif
 
 #include <ctime>
+#include <memory>
 
+#include "isoSurface.hpp"
 #include "lvlSet.hpp"
 #include "util.hpp"
 
@@ -21,6 +24,14 @@
 // meshes can checkpoint less often.
 static double sampleInterval = 0.0;
 static int sampleCount = 1;
+
+// Isosurface output interval ([CASEDATA] isoInterval in the .par, default 0.05
+// = 20 fps; <= 0 disables), independent of checkpoints.
+static double isoInterval = 0.05;
+static int isoCount = 1;
+static deviceMemory<dfloat> o_z;
+static std::unique_ptr<isoSurface> isoSlice;
+static std::unique_ptr<isoSurface> isoBubble;
 
 // polaris/submit-bundle.sh (nekrs/common) sets BUBBLE_STOP_AT (seconds since the epoch)
 // a few minutes before the job's walltime runs out. Past it, the run ends
@@ -270,6 +281,43 @@ void UDF_Setup()
     platform->options.getArgs("START TIME", startTime);
     if (startTime > 0) {
         sampleCount = startTime/sampleInterval + 1;
+    }
+
+    platform->par->extract("casedata", "isointerval", isoInterval);
+    if (isoInterval > 0) {
+        if (startTime > 0) {
+            isoCount = startTime/isoInterval + 1;
+        }
+        auto [x, y, z] = mesh->xyzHost();
+        o_z.resize(mesh->Nlocal);
+        o_z.copyFrom(z.data(), mesh->Nlocal);
+
+        std::vector<isoSurface::field> outputFields;
+        outputFields.push_back({"velocity",
+                                {nrs->fluid->o_solution("x"),
+                                 nrs->fluid->o_solution("y"),
+                                 nrs->fluid->o_solution("z")}});
+        outputFields.push_back({"pressure", {nrs->fluid->o_solution("pressure")}});
+        for (const auto& name : nrs->scalar->name) {
+            outputFields.push_back({name, {nrs->scalar->o_solution(name)}});
+        }
+
+        IsoSurfaceParams slicePrm;
+        slicePrm.levels = {0.0};
+        slicePrm.fileName = "isoSlice";
+        slicePrm.cellOrder = 1;
+        slicePrm.ifSolveGeom = false;
+        isoSlice = std::make_unique<isoSurface>(mesh, isoSurface::field{"z", {o_z}}, slicePrm);
+        isoSlice->setOutputFields(outputFields);
+
+        IsoSurfaceParams bubblePrm;
+        bubblePrm.levels = {0.5};
+        bubblePrm.fileName = "isoBubble";
+        bubblePrm.cellOrder = 2;
+        bubblePrm.niterProj = 8;
+        bubblePrm.ifSolveGeom = true;
+        isoBubble = std::make_unique<isoSurface>(mesh, isoSurface::field{"cls", {nrs->scalar->o_solution("cls")}}, bubblePrm);
+        isoBubble->setOutputFields(outputFields);
     }
 
     // [CASEDATA] speciesStart: a run restarted from t = speciesStart starts
@@ -580,4 +628,19 @@ void UDF_ExecuteStep(double time, int tstep)
             printf("----------------------------------------\n");
         }
     } // if (tstep > 0 && (regularSample || nrs->lastStep))
+
+    if (isoInterval > 0) {
+        const bool regularIso = time > isoCount*isoInterval;
+        if (regularIso) {
+            isoCount++;
+        }
+        if (tstep == 0 || regularIso || nrs->lastStep) {
+            isoSlice->process(time, tstep);
+            isoBubble->process(time, tstep);
+        }
+        if (nrs->lastStep) {
+            isoSlice.reset();
+            isoBubble.reset();
+        }
+    }
 }
