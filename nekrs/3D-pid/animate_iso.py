@@ -175,7 +175,7 @@ def frames(run, first=0, last=None, label=None):
     bubble_disp.ColorArrayName = ["POINTS", ""]
     bubble_disp.AmbientColor = bubble_disp.DiffuseColor = [0, 1, 1]
     bubble_disp.Opacity = 0.5
-    bubble_disp.BackfaceRepresentation = "Cull Frontface"
+    bubble_disp.BackfaceRepresentation = "Follow Frontface"
 
     _np = slc.GetDataInformation().GetNumberOfPoints()
     stride = max(1, int(_np / 1200)) if _np > 0 else 50
@@ -225,7 +225,7 @@ def frames(run, first=0, last=None, label=None):
     in_bub.ColorArrayName = ["POINTS", ""]
     in_bub.AmbientColor = in_bub.DiffuseColor = [0, 1, 1]
     in_bub.Opacity = 0.5
-    in_bub.BackfaceRepresentation = "Cull Frontface"
+    in_bub.BackfaceRepresentation = "Follow Frontface"
 
     c_lut.UseLogScale = 0
     c_lut.RGBPoints = [1e-2, 1, 1, 1, 1.0, 0, 0.3333333333333333, 1]

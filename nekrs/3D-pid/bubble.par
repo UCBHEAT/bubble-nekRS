@@ -105,7 +105,7 @@ z0 = 0
 
 [CASEDATA]
 # data.csv sampling interval, independent of checkpoints.
-sampleInterval = 0.1
+sampleInterval = 0.05
 # Isosurface output interval (0.05 = 20 fps; <= 0 disables), independent of checkpoints.
 isoInterval = 0.05
 # Set psi = 1 wherever 1 - psi < 1e-6 after every level set step (see
