@@ -3,7 +3,8 @@
   pvbatch animate_iso.py frames <run dir> [first] [last] [label]
       Render isoSurface dumps first..last-1 -> <run dir>/frames/frame_<i>.png
   python3 animate_iso.py encode <run dir> [fps]
-      Encode <run dir>/frames/frame_%05d.png -> <run dir>/animation.mp4
+      Encode <run dir>/frames/frame_%05d.png -> <run dir>/animation.mp4, by
+      default at one time unit per second (1/isoInterval, from the dumps' times)
 
 Uses isoSlice_fld_00_*.vtu (z = 0 plane) and isoBubble_fld_00_*.vtu (cls = 0.5),
 plus data.csv for the rise velocity (rise_v), MTC and Sh charts, so no volume
@@ -20,7 +21,7 @@ import subprocess
 import sys
 
 T_END = 30.0
-DEFAULT_FPS = 20
+DEFAULT_FPS = 20   # only if the dumps' times cannot tell (see frame_rate())
 
 
 def _vtu_time(path):
@@ -326,17 +327,30 @@ def frames(run, first=0, last=None, label=None):
         print("frame {} {} t={:.4f}".format(os.path.basename(run), i, t), flush=True)
 
 
-def encode(run, fps=DEFAULT_FPS):
+def frame_rate(run):
+    """Frames per second that play one time unit per second: 1/(median spacing of
+    the isoSurface dumps' times), i.e. 1/isoInterval; DEFAULT_FPS if it cannot tell."""
+    try:
+        times = [t for _, _, t in iso_dumps(run)]
+    except RuntimeError:
+        return DEFAULT_FPS
+    gaps = sorted(b - a for a, b in zip(times, times[1:]) if b > a)
+    return float("{:.4g}".format(1.0 / gaps[len(gaps) // 2])) if gaps else DEFAULT_FPS
+
+
+def encode(run, fps=None):
+    if fps is None:
+        fps = frame_rate(run)
     out = os.path.join(run, "animation.mp4")
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-framerate", str(fps),
+        "-framerate", "{:g}".format(fps),
         "-i", os.path.join(run, "frames", "frame_%05d.png"),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
         out,
     ]
     subprocess.run(cmd, check=True)
-    print(out)
+    print("{} ({:g} fps)".format(out, fps))
 
 
 if __name__ == "__main__":
@@ -349,7 +363,7 @@ if __name__ == "__main__":
         label = sys.argv[5] if len(sys.argv) > 5 else None
         frames(run, first, last, label)
     elif mode == "encode":
-        fps = int(sys.argv[3]) if len(sys.argv) > 3 else DEFAULT_FPS
+        fps = float(sys.argv[3]) if len(sys.argv) > 3 else None
         encode(run, fps)
     else:
         sys.exit(__doc__)

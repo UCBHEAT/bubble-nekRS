@@ -15,15 +15,21 @@ WATCH_FAIL_ALARM failures in a row <run>/.watch/RENDER_FAILING is written for th
 campaign monitor. Guards keep the disk bounded if rendering falls behind:
 more than WATCH_MAX_BACKLOG unrendered complete checkpoints in a run, or the
 watched runs holding more than WATCH_LIMIT_GB, and the oldest unrendered ones
-are skipped (their frames are lost, the run is not).
+are skipped (their frames are lost, the run is not). A checkpoint bigger than
+WATCH_RENDER_MAX_GB (default 40) is never rendered in the job, only pruned like
+a skipped one: pvbatch needs several times its size in memory, on a node that
+also runs the case (an Eo 9 Nk202 checkpoint is ~240 GB). Such runs get their
+frames from the isoSurface output instead (3D-pid/animate_iso.py).
 
   ckpt_watch.py <stop file> <run dir> [<run dir> ...]
 
 Runs until <stop file> exists (the job script creates it when the cases end),
 then renders what is left (up to WATCH_FINAL_S), prunes, merges post.csv and
-encodes <run>/animation.mp4; checkpoints still unrendered then are left in place
-for render-ckpts.sh. Frames: <run>/frames/frame_<round(10 t)>.png;
-statistics: <run>/post/post_<same>.csv (animate.py merge joins them).
+encodes <run>/animation.mp4 at one time unit per second of video (frame_rate():
+1/checkpointInterval from the run's .par; WATCH_FPS overrides); checkpoints
+still unrendered then are left in place for render-ckpts.sh. Frames:
+<run>/frames/frame_<round(10 t)>.png; statistics: <run>/post/post_<same>.csv
+(animate.py merge joins them).
 """
 import glob
 import json
@@ -80,7 +86,8 @@ MAX_PAR = int(os.environ.get('WATCH_MAX_PARALLEL', '3'))
 RENDER_TIMEOUT = int(os.environ.get('WATCH_RENDER_TIMEOUT', '2400'))
 FINAL_S = int(os.environ.get('WATCH_FINAL_S', '900'))
 FAIL_ALARM = int(os.environ.get('WATCH_FAIL_ALARM', '3'))
-FPS = os.environ.get('WATCH_FPS', '20')
+FPS = os.environ.get('WATCH_FPS', '')   # empty: from the run's .par (frame_rate())
+RENDER_MAX_GB = float(os.environ.get('WATCH_RENDER_MAX_GB', '40'))
 
 
 def log(*a):
@@ -90,6 +97,38 @@ def log(*a):
 def ckpt_time(path):
     with open(path, 'rb') as f:
         return float(f.read(132).split()[7])
+
+
+def par_value(par, key):
+    """The value of <key> in a nekRS .par file (case-insensitive, first match in
+    any section), or None."""
+    try:
+        with open(par) as fh:
+            for line in fh:
+                k, sep, v = line.split('#', 1)[0].partition('=')
+                if sep and k.strip().lower() == key.lower():
+                    return v.strip()
+    except OSError:
+        pass
+    return None
+
+
+def frame_rate(par):
+    """animation.mp4's frames per second: WATCH_FPS if set, else 1/checkpointInterval
+    from <par> (times dt when checkpointControl counts steps), one frame per
+    checkpoint playing one time unit per second; 10 if the .par does not say."""
+    if FPS:
+        return FPS
+    try:
+        interval = float(par_value(par, 'checkpointInterval') or par_value(par, 'writeInterval'))
+        control = par_value(par, 'checkpointControl') or par_value(par, 'writeControl') or ''
+        if control.lower().startswith('step'):
+            interval *= float(par_value(par, 'dt'))
+        if interval > 0:
+            return '{:.4g}'.format(1/interval)
+    except (TypeError, ValueError):
+        pass
+    return '10'
 
 
 def expected_size(path):
@@ -377,6 +416,12 @@ class Run:
         pending = [f for f in done if self.key(f) not in self.state]
         if self.proc:
             pending = [f for f in pending if f != self.proc[2]]
+        # Too big to render in the job, at any stage: prune it like a skipped one.
+        for f in [f for f in pending if os.path.getsize(f) > RENDER_MAX_GB*1e9]:
+            pending.remove(f)
+            self.state[self.key(f)] = 'skipped'
+            log(self.label, os.path.basename(f), 'SKIPPED ({:.0f} GB > WATCH_RENDER_MAX_GB {:g})'.format(
+                os.path.getsize(f)/1e9, RENDER_MAX_GB))
         # Guards: skip the oldest unrendered checkpoints (never the first file). Not
         # once the job is over: nothing new is written, and what is left stays for
         # render-ckpts.sh.
@@ -420,11 +465,13 @@ class Run:
         frames = sorted(glob.glob(os.path.join(self.path, 'frames', 'frame_*.png')))
         ffmpeg = shutil.which('ffmpeg')
         if frames and ffmpeg:
-            r = subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-framerate', FPS, '-pattern_type', 'glob',
+            fps = frame_rate(os.path.join(self.path, self.case + '.par'))
+            r = subprocess.run([ffmpeg, '-y', '-loglevel', 'error', '-framerate', fps, '-pattern_type', 'glob',
                                 '-i', os.path.join(self.path, 'frames', 'frame_*.png'), '-c:v', 'libx264',
                                 '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
                                 os.path.join(self.path, 'animation.mp4')])
-            log(self.label, 'animation.mp4 from {} frames'.format(len(frames)), 'ok' if r.returncode == 0 else 'FAILED')
+            log(self.label, 'animation.mp4 from {} frames at {} fps'.format(len(frames), fps),
+                'ok' if r.returncode == 0 else 'FAILED')
         shutil.rmtree(self.stage, ignore_errors=True)
 
 
