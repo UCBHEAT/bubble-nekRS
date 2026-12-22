@@ -32,7 +32,8 @@ group at start.
 
 ParaView comes from `/soft/visualization/paraview`: 5.13.2 for the statistics (it crashes rendering
 on the compute nodes) and 6.0.0 with OSMesa for the frames (through EGL it hangs on the GPUs).
-`NEKRS_HOME` in `eo-bundle-lib.sh` points at the nekRS-LS install the runs were built with.
+`NEKRS_HOME` in `eo-bundle-lib.sh` points at the nekRS-LS install the runs use (upstream `nekLS_dev`
+3980f43e0 since 2026-12-22, a48ee9fc5 before; `3D-pid` needs the new one).
 
 ## A job
 
