@@ -19,7 +19,11 @@ are skipped (their frames are lost, the run is not). A checkpoint bigger than
 WATCH_RENDER_MAX_GB (default 40) is never rendered in the job, only pruned like
 a skipped one: pvbatch needs several times its size in memory, on a node that
 also runs the case (an Eo 9 Nk202 checkpoint is ~240 GB). Such runs get their
-frames from the isoSurface output instead (3D-pid/animate_iso.py).
+frames from the isoSurface output instead (3D-pid/animate_iso.py). For them,
+WATCH_KEEP_FIRST=0 prunes the first checkpoint like the others once a newer one is
+complete: its coordinates only serve renders in the job, so set it only with
+WATCH_RENDER_MAX_GB=0 (nothing rendered here); the first file of a big run is its
+largest (an Eo 9 Nk202 first file is 241 GB).
 
   ckpt_watch.py <stop file> <run dir> [<run dir> ...]
 
@@ -88,6 +92,7 @@ FINAL_S = int(os.environ.get('WATCH_FINAL_S', '900'))
 FAIL_ALARM = int(os.environ.get('WATCH_FAIL_ALARM', '3'))
 FPS = os.environ.get('WATCH_FPS', '')   # empty: from the run's .par (frame_rate())
 RENDER_MAX_GB = float(os.environ.get('WATCH_RENDER_MAX_GB', '40'))
+KEEP_FIRST = os.environ.get('WATCH_KEEP_FIRST', '1') != '0'
 
 
 def log(*a):
@@ -440,11 +445,11 @@ class Run:
                 self.state[self.key(f)] = 'failed'
                 log(self.label, os.path.basename(f), 'render not started:', e)
         # Prune: everything whose frame exists, or that a guard skipped, but the
-        # first, the newest complete and the KEEP times. A FAILED render keeps its
-        # checkpoint (a renderer broken for every file must not turn this back into
-        # an unconditional pruner).
+        # first (unless WATCH_KEEP_FIRST=0), the newest complete and the KEEP
+        # times. A FAILED render keeps its checkpoint (a renderer broken for every
+        # file must not turn this back into an unconditional pruner).
         newest = done[-1] if done else None
-        for f in files[1:]:
+        for f in (files[1:] if KEEP_FIRST else files):
             if f == newest or (self.proc and f == self.proc[2]) or self.keep_time(f):
                 continue
             st = self.state.get(self.key(f))

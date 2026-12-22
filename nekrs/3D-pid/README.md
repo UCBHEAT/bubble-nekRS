@@ -126,12 +126,21 @@ needed at the physical density ratio (it had only run at rho ratio 40):
   larger that gets there (the bubble stays within ~0.04 D of the setpoint
   and its interface band within ~1 D). data.csv records the largest deficit
   found there before the reset (`far_deficit_max`, ~1e-7) and the gas volume
-  removed (`far_removed`).
+  removed (`far_removed`). `[CASEDATA] farRadius` (default 2) sets the
+  distance; a smaller one also removes detached gas satellites sooner. On
+  Eo 9's Nk90 mesh a wake satellite of equivalent radius 0.09 blew up 1.2 D
+  from the setpoint (its gas velocity ran away from ~9). Nk60's identical
+  satellite lasted until the reset at 2 D, and Nk60's bubble stays within
+  0.95 D of the setpoint (t = 20-26).
 
 `[CASEDATA]` switches for tests: `traceVelocity` and `traceFarField` print
 where the largest velocity or the far-field deficit is while they exceed the
 given value; `psiSnap = 0`, `farFieldClean`, `rhoSplittingFilter` and
-`pressureExtOrder` turn the corresponding features off or on.
+`pressureExtOrder` turn the corresponding features off or on; `farRadius` moves
+the far-field reset; `rhoSplitting = false` solves the variable-coefficient
+pressure equation on every step instead of splitting it; and
+`rhoSplittingFilterModes` sets how many modes the splitting filter cuts
+(nekRS's default 2).
 
 | Run    | dt      | TLSR/CLSR every | checkpoints |
 |--------|---------|-----------------|-------------|
@@ -325,6 +334,26 @@ makes each run's animation.mp4 and post.csv, the bubble's volume, centroid,
 velocities, interface area and extents at every checkpoint, on a Polaris GPU
 node (set FFMPEG to an ffmpeg binary with libx264; Polaris has none), or on
 Frontier's CPU nodes with `submit-animate-frontier.sh`.
+
+Every `isoInterval` (`[CASEDATA]`, default 0.05; <= 0 turns it off) the run
+also writes the z = 0 slice and the psi = 0.5 bubble surface with all fields
+on them, `isoSlice_fld_00_<k>.vtu` and `isoBubble_fld_00_<k>.vtu`, and
+`animate_iso.py` renders them. A dump is numbered by its time,
+k = round(t/isoInterval) (00400 is t = 20 at 0.05), so a restart continues
+the series; a dump off that grid (a run stopped at BUBBLE_STOP_AT) never takes
+an on-grid number. Runs from before December 2026 numbered their dumps 0, 1,
+2, ... from each job's start, and a restart wrote over them:
+`renumber_iso.py <run>` renames such a run's dumps by time before it is
+restarted. To turn checkpoints into dumps after the fact (a checkpoint too big
+to render, or a run that had no isosurface output), list them one per line in
+a file and run the case with `[CASEDATA] isoFrom = <file>`, `stopAt = numSteps`,
+`numSteps = 0` and `checkpointInterval = -1`: it reads each checkpoint's
+velocity, pressure and scalars in turn and dumps them under their times'
+numbers, without taking a step. nekRS lowercases every value in the par,
+`startFrom` included, so a path with capitals (`MoltenSaltReactors`,
+`Bo4-aurora`) is not found there: link the run folder under a lowercase name
+(`ln -s <run> prod`) and give `startFrom = prod/part2/bubble0.f00007+u+p+s`.
+The list is read as written, but using the same `prod/...` paths is simplest.
 
 ## Sc = 1 results (Polaris, October 2026)
 
