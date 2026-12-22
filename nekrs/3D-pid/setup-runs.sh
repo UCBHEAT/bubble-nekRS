@@ -15,8 +15,8 @@
 # where the gas core develops strong spurious currents at the physical
 # density ratio (u_max 7 against 1.4 on the 1.5x mesh, and the 2.25x bubble
 # breaks up).
-# The interface width is eps = 1.5 h/N (N = 7), as interfaceWidthFactor = 1.5
-# gives on the uniform meshes.
+# The interface width is eps = 1.5 h/N (N = 7) on every mesh ([LVLSET]
+# interfaceWidthMesh = min, interfaceWidthFactor = 1.5).
 # A fifth field, name:Nk:dt:checkpointInterval:Nk_outer, refines only the fine
 # cube to h = 4/Nk and sizes the rest of the mesh (wake column and far field)
 # as for Nk_outer, e.g. 0.088x:304:1.5625e-6:1:90 (4.5M elements against
@@ -191,8 +191,6 @@ for spec in "${specs[@]}"; do
         "$src/case.hpp" > "$dir/case.hpp"
     sed -e "s/^dt = .*/dt = $dt/" -e "s/^checkpointInterval = .*/checkpointInterval = $ckpt/" \
         -e "s/^endTime = .*/endTime = $END_TIME/" \
-        -e "s/^interfaceWidthValue = .*/interfaceWidthValue = $eps/" \
-        -e "s|This value is for the 1x mesh (h = 4/27).|This value is for the $name mesh (h = 4/$nk).|" \
         "$src/bubble.par" > "$dir/bubble.par"
     if [ -n "$SPECIES" ]; then
         add_species "$dir/bubble.par"

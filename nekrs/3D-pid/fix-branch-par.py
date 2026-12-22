@@ -7,7 +7,8 @@ startFrom commented out, clsFromTls unset, and the Eo 4 ones a udf variant. A br
 its parent only where the mesh requires it, like the working Eo 0.25/1 Nk90 ports:
   * startFrom = start.fld+int+u+p+s   (the parent's t = 20 state with coordinates, interpolated)
   * clsFromTls = 20                    (rebuild psi from the TLS at this mesh's interface width)
-  * dt and the interfaceWidthValue line (and its comment) keep the branch's own values.
+  * dt and the interfaceWidthValue line (and its comment) keep the branch's own values (a parent
+    with interfaceWidthMesh = min has no such line: its width follows the mesh).
 Everything else, and bubble.udf, is copied from the parent. The old files are kept as *.pre-fix.
   fix-branch-par.py <study dir> <branch>...      e.g. fix-branch-par.py Bo4-aurora Nk90 Nk135 Nk202
 """
@@ -29,7 +30,10 @@ for b in branches:
         if re.match(r'^interfaceWidthValue *=', l):
             own['iw'] = l
             own['iwc'] = blines[i - 1]
-    assert set(own) == {'dt', 'iw', 'iwc'} and own['iwc'].startswith('# mesh). This value is for the'), (b, own)
+    if any(re.match(r'^interfaceWidthValue *=', l) for l in plines):
+        assert set(own) == {'dt', 'iw', 'iwc'} and own['iwc'].startswith('# mesh). This value is for the'), (b, own)
+    else:
+        assert 'dt' in own, (b, own)
     out = []
     for i, l in enumerate(plines):
         if re.match(r'^#? *startFrom *=', l):

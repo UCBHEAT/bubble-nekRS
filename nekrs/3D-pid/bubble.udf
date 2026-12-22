@@ -106,6 +106,9 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
     platform->par->extract("casedata", "rhosplitting", split);
     options.setArgs("FLUID PRESSURE RHO SPLITTING", upperCase(split));
     options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
+    // The number of steps after a (re)start that solve the unsplit equation (nekRS's default
+    // 10), as in the nekRS-LS maintainer's heliumRiseSalt example (nandu90/nrsLS_Examples).
+    options.setArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS", "30");
     // [CASEDATA] rhoSplittingFilter (true/false) and pressureExtOrder (1 or 2,
     // the extrapolation order of the pressure in the splitting term), and
     // rhoSplittingFilterModes (nekRS's default 2), the modes the filter cuts.
@@ -126,8 +129,9 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
     platform->par->extract("casedata", "farradius", farRadius);
     platform->par->extract("casedata", "psisnap", psiSnap);
     if (platform->comm.mpiRank() == 0) {
-        printf("rho splitting %s, filter %s (modes %s), pressure ext order %s, far-field clean %d (r > %g), "
-                "traceVelocity %g, traceFarField %g\n", upperCase(split).c_str(), upperCase(filter).c_str(),
+        printf("rho splitting %s after %s unsplit steps, filter %s (modes %s), pressure ext order %s, "
+                "far-field clean %d (r > %g), traceVelocity %g, traceFarField %g\n", upperCase(split).c_str(),
+                options.getArgs("FLUID PRESSURE RHO SPLITTING UNSPLIT STEPS").c_str(), upperCase(filter).c_str(),
                 modes.empty() ? "default" : modes.c_str(), extOrder.empty() ? "default" : extOrder.c_str(),
                 int(farFieldClean), farRadius, traceVelocity, traceFarField);
     }
@@ -220,7 +224,9 @@ void UDF_Setup()
     nrs->userProperties = &customProperties;
     nrs->userSource = &customSource;
 
-    lvlSet::setup();
+    // The ratios also set the pressure splitting's reference density (FLUID PRESSURE RHO
+    // SPLITTING MIN RHO) to the gas density, rather than the restart field's smallest one.
+    lvlSet::setup(rhoratio, muratio);
 
     if (platform->options.getArgs("RESTART FILE NAME").empty()) {
         // Apply initial conditions.
