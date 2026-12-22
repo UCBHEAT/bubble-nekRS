@@ -150,12 +150,14 @@ run_watched() {
     wait $pid
 }
 
-# run_case <dir> <first node index> <number of nodes>: build, run, and on a stall restart from the
-# newest complete checkpoint. Everything goes to <dir>/logfile-<job> (the monitor reads it).
+# run_case <dir> <first node index> <number of nodes>: build, run, and on a stall or a CFL blow-up
+# restart from the newest complete checkpoint. Everything goes to <dir>/logfile-<job> (the monitor
+# reads it).
 run_case() {
     local dir=$1 first=$2 n=$3 casename
     casename=$(case_name "$dir")
     local ntasks=$((n * ranks_per_node)) status=1 try size nscalar ldimt
+    local blowup target last_target same=0
     cd $dir || { log "run_case: cannot cd to $dir"; return 1; }
     echo $jobid > .running
     # nrsqsub's MPI-IO hints (ROMIO_HINTS above). Its striping (16 x 2 MB) applies to files MPI-IO
@@ -168,7 +170,9 @@ run_case() {
     fi
     printf '%s\n' 'romio_cb_write enable' 'romio_cb_read enable' 'cb_buffer_size 16777216' \
         'cb_config_list *:8' "striping_unit $ss" "striping_factor $sc" > .romio_hint
+    last_target=$(readlink -f restart.fld 2>/dev/null || true)
     for try in $(seq 0 $MAX_RETRY); do
+        blowup=0
         # Hostfiles are (re)written for every attempt: prepare-restart.sh moves the root's
         # nodes-* into part<N>/ with the stalled series (9134627's Bo20 retry died of that).
         printf "%s\n" "${hosts[@]:first:n}" > nodes-$jobid
@@ -201,6 +205,15 @@ run_case() {
                     log "MPI progress timeout, treated as a stall"
                     status=124
                 fi
+                # A CFL blow-up (nekRS's "Unreasonable FLUID CFL" abort) is retried like a stall:
+                # of the five that ended the 2026-12-17 runs, at or after a tail collapse, three
+                # (Eo 4 Nk90 and Nk135, Eo 9 Nk135) did not come back on an unchanged restart from
+                # the last checkpoint. The other two (Eo 9 Nk90 and Nk202) did: see same below.
+                if [ $status -ne 0 ] && [ $status -ne 124 ] && tail -c 4000000 logfile-$jobid | grep -a -q 'Unreasonable FLUID CFL'; then
+                    log "CFL blow-up, restarting from the newest complete checkpoint"
+                    status=124
+                    blowup=1
+                fi
             fi
             log "exit status $status"
         } >> logfile-$jobid 2>&1
@@ -209,6 +222,18 @@ run_case() {
         [ $(walltime_left) -gt $MIN_LEFT_S ] || break
         mkdir -p stalled-$jobid-$try && mv logfile-$jobid stalled-$jobid-$try/
         $scripts/prepare-restart.sh $dir > stalled-$jobid-$try/prepare-restart.log 2>&1 || break
+        # A second blow-up from the same checkpoint would only repeat: stop there.
+        target=$(readlink -f restart.fld 2>/dev/null || true)
+        if [ $blowup = 1 ] && [ "$target" = "$last_target" ]; then
+            same=$((same + 1))
+            if [ $same -ge 2 ]; then
+                log "$dir: blew up twice from $target, not retrying"
+                break
+            fi
+        else
+            same=0
+        fi
+        last_target=$target
     done
     echo $status > .status-$jobid
     rm -f build-nodes-$jobid
