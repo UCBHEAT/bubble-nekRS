@@ -1286,6 +1286,13 @@ public:
     surfValid_ = false;
   }
 
+  // Number the next dump's files <c> (it advances by one after each dump). bubble.udf numbers its
+  // dumps by time, so a restarted run continues the series instead of rewriting it from 00000.
+  void setDumpCounter(int c)
+  {
+    dumpCounter_ = c;
+  }
+
   void setOutputFields(const std::vector<field> &flds);
   void setOutputFieldHost(const std::string &name, int nComp, const std::vector<dfloat> &vals);
 

@@ -32,6 +32,21 @@ static int isoCount = 1;
 static deviceMemory<dfloat> o_z;
 static std::unique_ptr<isoSurface> isoSlice;
 static std::unique_ptr<isoSurface> isoBubble;
+// A dump's files are numbered by its time, round(t/isoInterval) (iso*_fld_00_00400.vtu is
+// t = 20 at 0.05), not 0, 1, 2, ... from each run's start, which made a restarted run write
+// over the earlier runs' dumps from 00000 on.
+static int isoLastIndex = -1;
+static int isoIndex(double t)
+{
+    return static_cast<int>(std::floor(t/isoInterval + 0.5));
+}
+// [CASEDATA] isoFrom = <file>: write the isosurfaces of the checkpoints listed in <file>
+// (one path per line, relative to the case directory; blank and # lines skipped) rather than
+// run: after the start's own dump, each is read in turn (velocity, pressure and scalars) and
+// dumped under its time's number. Requires stopAt = numSteps and numSteps = 0, so no step is
+// taken; set checkpointInterval = -1 too. This is how checkpoints too big to render become
+// animation frames before they are deleted.
+static std::string isoFrom;
 
 // polaris/submit-bundle.sh (nekrs/common) sets BUBBLE_STOP_AT (seconds since the epoch)
 // a few minutes before the job's walltime runs out. Past it, the run ends
@@ -58,7 +73,12 @@ static double traceVelocity = 0.0;
 // largest deficit found there before the reset and the gas volume removed.
 // [CASEDATA] traceFarField prints where the deficit is, every 10 steps, while
 // it exceeds this value.
-static const double farRadius = 2.0;
+// [CASEDATA] farRadius (default 2.0) moves the reset closer, which also removes
+// detached gas satellites sooner: on Eo 9's Nk90 mesh a wake satellite of
+// equivalent radius 0.09 blew up at r ~ 1.2 (its gas velocity grew from ~9 to
+// 1e5), while Nk60's identical satellite lasted until the reset at r = 2. The
+// bubble itself stays within r < 0.95 (Eo 9 Nk60, t = 20-26).
+static double farRadius = 2.0;
 static bool farFieldClean = true;
 static double traceFarField = 0.0;
 static occa::memory o_nearPenalty; // 2 at r <= farRadius, 0 beyond
@@ -78,13 +98,24 @@ void UDF_LoadKernels(deviceKernelProperties& kernelInfo)
 
 void UDF_Setup0(MPI_Comm comm, setupAide &options)
 {
-    options.setArgs("FLUID PRESSURE RHO SPLITTING", "TRUE");
+    // [CASEDATA] rhoSplitting (default true): false solves the variable-coefficient
+    // pressure equation on every step, as nekRS does for the first steps after a
+    // (re)start, instead of the constant-coefficient one with the explicitly
+    // extrapolated splitting term, whose error is largest in the gas.
+    std::string split = "true";
+    platform->par->extract("casedata", "rhosplitting", split);
+    options.setArgs("FLUID PRESSURE RHO SPLITTING", upperCase(split));
     options.setArgs("FLUID PRESSURE ELLIPTIC COEFF FIELD", "TRUE");
     // [CASEDATA] rhoSplittingFilter (true/false) and pressureExtOrder (1 or 2,
-    // the extrapolation order of the pressure in the splitting term).
+    // the extrapolation order of the pressure in the splitting term), and
+    // rhoSplittingFilterModes (nekRS's default 2), the modes the filter cuts.
     std::string filter = "true";
     platform->par->extract("casedata", "rhosplittingfilter", filter);
     options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER", upperCase(filter));
+    std::string modes;
+    if (platform->par->extract("casedata", "rhosplittingfiltermodes", modes)) {
+        options.setArgs("FLUID PRESSURE RHO SPLITTING FILTER MODES", modes);
+    }
     std::string extOrder;
     if (platform->par->extract("casedata", "pressureextorder", extOrder)) {
         options.setArgs("FLUID PRESSURE EXT ORDER", extOrder);
@@ -92,12 +123,13 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
     platform->par->extract("casedata", "tracevelocity", traceVelocity);
     platform->par->extract("casedata", "tracefarfield", traceFarField);
     platform->par->extract("casedata", "farfieldclean", farFieldClean);
+    platform->par->extract("casedata", "farradius", farRadius);
     platform->par->extract("casedata", "psisnap", psiSnap);
     if (platform->comm.mpiRank() == 0) {
-        printf("rho splitting filter %s, pressure ext order %s, far-field clean %d, "
-                "traceVelocity %g, traceFarField %g\n", upperCase(filter).c_str(),
-                extOrder.empty() ? "default" : extOrder.c_str(), int(farFieldClean),
-                traceVelocity, traceFarField);
+        printf("rho splitting %s, filter %s (modes %s), pressure ext order %s, far-field clean %d (r > %g), "
+                "traceVelocity %g, traceFarField %g\n", upperCase(split).c_str(), upperCase(filter).c_str(),
+                modes.empty() ? "default" : modes.c_str(), extOrder.empty() ? "default" : extOrder.c_str(),
+                int(farFieldClean), farRadius, traceVelocity, traceFarField);
     }
 }
 
@@ -320,6 +352,19 @@ void UDF_Setup()
         isoBubble->setOutputFields(outputFields);
     }
 
+    platform->par->extract("casedata", "isofrom", isoFrom);
+    if (!isoFrom.empty()) {
+        int numSteps = -1;
+        platform->options.getArgs("NUMBER TIMESTEPS", numSteps);
+        const bool ok = isoInterval > 0 && numSteps == 0 && platform->options.getArgs("END TIME").empty();
+        if (!ok) {
+            if (platform->comm.mpiRank() == 0) {
+                printf("isoFrom needs isoInterval > 0, stopAt = numSteps and numSteps = 0\n");
+            }
+            MPI_Abort(platform->comm.mpiComm(), EXIT_FAILURE);
+        }
+    }
+
     // [CASEDATA] speciesStart: a run restarted from t = speciesStart starts
     // its species afresh there, in the restart's flow, so other Schmidt numbers
     // or a finer mesh (startFrom = <file>+int) can start from a developed flow
@@ -401,6 +446,52 @@ static dfloat speciesInflowRate(const occa::memory& o_c)
     o_cu.copyFrom(nrs->fluid->o_solution(), 3*nrs->fieldOffset);
     platform->linAlg->axmyMany(mesh->Nlocal, 3, nrs->fieldOffset, 0, 1.0, o_c, o_cu); // o_cu = c*u
     return -mesh->surfaceAreaNormalMultiplyVectorIntegrate(nrs->fieldOffset, o_bIDs, o_cu);
+}
+
+// One isosurface dump (slice and bubble), numbered k (see isoIndex).
+static void isoDump(double time, int tstep, int k)
+{
+    isoSlice->setDumpCounter(k);
+    isoSlice->process(time, tstep);
+    isoBubble->setDumpCounter(k);
+    isoBubble->process(time, tstep);
+    isoLastIndex = std::max(isoLastIndex, k);
+}
+
+// [CASEDATA] isoFrom: dump each listed checkpoint's isosurfaces under its time's number.
+static void isoFromCheckpoints()
+{
+    std::vector<std::string> files;
+    {
+        std::ifstream f(isoFrom);
+        std::string line;
+        while (std::getline(f, line)) {
+            const auto b = line.find_first_not_of(" \t\r");
+            if (b == std::string::npos || line[b] == '#') {
+                continue;
+            }
+            files.push_back(line.substr(b, line.find_last_not_of(" \t\r") + 1 - b));
+        }
+    }
+    if (files.empty()) {
+        if (platform->comm.mpiRank() == 0) {
+            printf("isoFrom: no checkpoints listed in %s\n", isoFrom.c_str());
+        }
+        MPI_Abort(platform->comm.mpiComm(), EXIT_FAILURE);
+    }
+    for (const auto& file : files) {
+        const double t0 = MPI_Wtime();
+        // Fields only: a first file's coordinates (single precision) must not replace the mesh's.
+        nrs->restartFromFiles({file + "+u+p+s"});
+        double t = 0.0;
+        platform->options.getArgs("START TIME", t);
+        const int k = isoIndex(t);
+        isoDump(t, 0, k);
+        if (platform->comm.mpiRank() == 0) {
+            printf("isoFrom: %s t = %.6f -> dump %05d (%.1f s)\n", file.c_str(), t, k, MPI_Wtime() - t0);
+            fflush(stdout);
+        }
+    }
 }
 
 void UDF_ExecuteStep(double time, int tstep)
@@ -634,9 +725,17 @@ void UDF_ExecuteStep(double time, int tstep)
         if (regularIso) {
             isoCount++;
         }
-        if (tstep == 0 || regularIso || nrs->lastStep) {
-            isoSlice->process(time, tstep);
-            isoBubble->process(time, tstep);
+        // A dump off the isoInterval grid (the start or the end of a run restarted from, or
+        // stopped at, BUBBLE_STOP_AT's checkpoint) must not take an on-grid dump's number: at
+        // tstep 0 it would replace the earlier run's dump with a later state, on the last step
+        // this run's own. A regular dump comes on the first step past the grid time.
+        const int k = isoIndex(time);
+        const bool onGrid = std::abs(time/isoInterval - k) < 0.02;
+        if ((tstep == 0 && onGrid) || regularIso || (nrs->lastStep && (onGrid || k > isoLastIndex))) {
+            isoDump(time, tstep, k);
+        }
+        if (tstep == 0 && !isoFrom.empty()) {
+            isoFromCheckpoints();
         }
         if (nrs->lastStep) {
             isoSlice.reset();
