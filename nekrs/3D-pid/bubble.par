@@ -81,11 +81,12 @@ residualTol = 1e-8
 maximumSteps = 80
 
 [LVLSET]
-# eps = 1.5*h/N for the finest (interface) elements, as interfaceWidthFactor
-# = 1.5 gives on gpu/mesh-sensitivity's uniform meshes; setup-runs.sh sets it
-# (by default lvlSet would take h from the largest element of the graded
-# mesh). This value is for the 1x mesh (h = 4/27).
-interfaceWidthValue = 0.031746
+# eps = interfaceWidthFactor*h/N, with h the size of the finest elements (the
+# uniform cube around the bubble), as on gpu/mesh-sensitivity's uniform
+# meshes. max (the default) and mean would take in the coarser elements of the
+# wake and far field: mean is 1.6-1.8 h on these graded meshes.
+interfaceWidthMesh = min
+interfaceWidthFactor = 1.5
 
 [PID]
 # Bubble centering controller (see ../common/pid.hpp): a uniform acceleration

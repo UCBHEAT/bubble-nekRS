@@ -19,15 +19,14 @@ static std::vector<species_t> species;
 void customProperties(double t)
 {
     mesh_t* mesh = nrs->meshV;
-    fluidSolver_t* fluid = nrs->fluid.get();
     scalar_t* scalar = nrs->scalar.get();
 
-    // Properties for momentum transport equation
-    const occa::memory o_psi = scalar->o_solution("cls");
-    // mu = ((1.0-psi)/muratio + psi)/Re
-    weightedMixing(info, o_psi, 1.0/muratio, Re, fluid->o_diffusionCoeff());
-    // rho = (1.0-psi)/rhoratio + psi
-    weightedMixing(info, o_psi, 1.0/rhoratio, 1.0, fluid->o_transportCoeff());
+    // Properties for momentum transport equation: mu = ((1-psi)/muratio + psi)/Re and
+    // rho = (1-psi)/rhoratio + psi, with psi clamped to [0, 1]. The clamp matters: these are
+    // evaluated between the CLS solve, which leaves psi slightly outside [0, 1] at sharp
+    // spots, and the flow solve (lvlSet::solve clamps psi only after it), and at psi =
+    // -1/rhoratio = -2.7e-4 the density would be 0.
+    lvlSet::updateProperties(Re);
 
     // Properties for the species transport equations: CST is off, so each
     // species is a passive scalar with the liquid diffusivity 1/Pe everywhere

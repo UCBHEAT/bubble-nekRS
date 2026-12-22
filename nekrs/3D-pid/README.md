@@ -71,9 +71,11 @@ level set along the edges and seed spurious gas in the liquid, and the 2.25x
 bubble breaks up at t = 1.7. (In gpu/mesh-sensitivity the bubble rose through
 the mesh, so it only passed such points; here the PID holds it in place.)
 
-The interface width is eps = 1.5 h/N ([LVLSET] interfaceWidthValue), which is
-what interfaceWidthFactor = 1.5 gives on the uniform meshes; the lvlSet
-default would take h from the largest element.
+The interface width is eps = 1.5 h/N, with h the size of the finest elements,
+the uniform cube around the bubble (`[LVLSET] interfaceWidthMesh = min`,
+`interfaceWidthFactor = 1.5`), as on the uniform meshes. `max`, the lvlSet
+default, and `mean` would take in the coarser elements of the wake and far
+field: `mean` is 1.6-1.8 h on these meshes.
 
 ## Numerics
 
@@ -90,6 +92,21 @@ As in `gpu/mesh-sensitivity`, except:
   the same as in gpu/mesh-sensitivity.
 - The buoyancy reference density is the liquid's (open domain), not the
   domain average.
+- **nekRS-LS version and settings.** The case needs nekRS-LS `nekLS_dev`
+  3980f43e0 (December 2026) or later: `lvlSet::setup` takes the density and
+  viscosity ratios, which also sets the reference density of the pressure
+  splitting to the gas density (`FLUID PRESSURE RHO SPLITTING MIN RHO`)
+  rather than to the restart field's smallest one. As in the maintainer's
+  `heliumRiseSalt` example (nandu90/nrsLS_Examples), the first 30 steps after
+  a (re)start solve the unsplit pressure equation, and the density and
+  viscosity come from `lvlSet::updateProperties`. Runs before 2026-12-22 used
+  a48ee9fc5.
+- **psi clamped in the density and viscosity** (by `lvlSet::updateProperties`).
+  nekRS solves the scalars, then evaluates the properties, then solves the
+  flow, and `lvlSet::solve` clamps psi to [0, 1] only after that. The CLS
+  solve leaves psi slightly outside [0, 1] at sharp spots; without the clamp,
+  as in this case's own property kernel before 2026-12-22, psi = -1.4e-4
+  halves the gas density and -2.7e-4 makes it 0.
 
 Besides the odd fine cube (see Meshes), three changes to the PID case were
 needed at the physical density ratio (it had only run at rho ratio 40):

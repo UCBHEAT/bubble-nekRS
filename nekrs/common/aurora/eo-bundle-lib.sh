@@ -37,7 +37,7 @@ export NEKRS_CACHE_BCAST=${NEKRS_CACHE_BCAST:-1}   # JIT cache broadcast to node
 export NEKRS_LOCAL_TMP_DIR=/tmp/
 export ROMIO_HINTS=.romio_hint              # relative to the case directory (written by run_case)
 export MPICH_MPIIO_STATS=1
-export NEKRS_HOME=${NEKRS_HOME:-/home/benl/.local/nekrs-ls-a48ee9fc5}
+export NEKRS_HOME=${NEKRS_HOME:-/home/benl/.local/nekrs-ls-3980f43e0}
 export NEKRS_GPU_MPI=0
 export MPICH_GPU_SUPPORT_ENABLED=0
 export OCCA_DPCPP_COMPILER_FLAGS="-O3 -fsycl -fsycl-targets=intel_gpu_pvc -ftarget-register-alloc-mode=pvc:auto -fma"
