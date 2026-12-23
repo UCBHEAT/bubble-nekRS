@@ -54,13 +54,45 @@ watch_pids=() watch_stops=()
 
 log() { echo "$(date '+%m-%d %H:%M:%S') $*"; }
 
-# good_hosts: hosts=(nodes whose 6 GPUs pass a SYCL kernel), from $gpucheck_dir/.gpucheck.
+# lost_nodes <logfile>: the nodes the launcher (PALS) says it lost contact with, one per line. It ends
+# what it launched then, although nothing is wrong with that itself. Its three messages so far:
+#   ping RPC timeout from <lost> after 120s                      (9235011, 2026-12-23)
+#   ping failed on <other>: No reply from <lost> after 97s       (9180126, 2026-12-11)
+#   start failed on <lost>: No reply from shepherd after 108s    (9234968, 2026-12-19)
+lost_nodes() {
+    local node='x[0-9]+c[0-9]+s[0-9]+b[0-9]+n[0-9]+'
+    tail -c 200000 "$1" 2>/dev/null | LC_ALL=C sed -nE \
+        -e "s/^.*RPC timeout from ($node).*/\1/p" \
+        -e "s/^.*No reply from ($node).*/\1/p" \
+        -e "s/^.*failed on ($node)[^:]*: No reply from shepherd.*/\1/p" | sort -u
+}
+
+# without <lost nodes> <host>...: the hosts that are not among the lost nodes, one per line.
+without() {
+    local lost=$1 h
+    shift
+    for h in "$@"; do grep -qx "${h%%.*}" <<< "$lost" || echo "$h"; done
+}
+
+# good_hosts: hosts=(nodes whose 6 GPUs pass a SYCL kernel), from $gpucheck_dir/.gpucheck. If the
+# launcher cannot reach one node, none of them reports, which would end the job here: repeat the check
+# without that node.
 good_hosts() {
-    local all h
+    local all left h lost try
     mapfile -t all < <(awk '!seen[$0]++' "$PBS_NODEFILE")
-    # timeout: a node whose Level Zero set-up hangs (rather than erroring) would otherwise hold the
-    # whole job here for its walltime without a single step.
-    (cd "$gpucheck_dir" && timeout 300 mpiexec -n ${#all[@]} -ppn 1 ./.gpucheck 6 > "gpucheck-$jobid" 2>&1 || true)
+    left=("${all[@]}")
+    for try in 1 2 3 4; do
+        printf '%s\n' "${left[@]}" > "$gpucheck_dir/gpucheck-nodes-$jobid"
+        # timeout: a node whose Level Zero set-up hangs (rather than erroring) would otherwise hold
+        # the whole job here for its walltime without a single step.
+        (cd "$gpucheck_dir" && timeout 300 mpiexec --hostfile "gpucheck-nodes-$jobid" -n ${#left[@]} -ppn 1 \
+            ./.gpucheck 6 > "gpucheck-$jobid" 2>&1 || true)
+        lost=$(lost_nodes "$gpucheck_dir/gpucheck-$jobid")
+        [ -n "$lost" ] || break
+        log "GPU check: launcher lost $(tr '\n' ' ' <<< "$lost")"
+        mapfile -t left < <(without "$lost" "${left[@]}")
+        [ ${#left[@]} -gt 0 ] || break
+    done
     hosts=()
     for h in "${all[@]}"; do
         grep -q "^${h%%.*} OK" "$gpucheck_dir/gpucheck-$jobid" && hosts+=("$h")
@@ -150,14 +182,15 @@ run_watched() {
     wait $pid
 }
 
-# run_case <dir> <first node index> <number of nodes>: build, run, and on a stall or a CFL blow-up
-# restart from the newest complete checkpoint. Everything goes to <dir>/logfile-<job> (the monitor
-# reads it).
+# run_case <dir> <first node index> <number of nodes>: build, run, and on a stall, a CFL blow-up or a
+# lost node restart from the newest complete checkpoint (after a lost node, without that node).
+# Everything goes to <dir>/logfile-<job> (the monitor reads it).
 run_case() {
     local dir=$1 first=$2 n=$3 casename
     casename=$(case_name "$dir")
     local ntasks=$((n * ranks_per_node)) status=1 try size nscalar ldimt
-    local blowup target last_target same=0
+    local blowup target last_target same=0 lost
+    local mine=("${hosts[@]:first:n}") keep
     cd $dir || { log "run_case: cannot cd to $dir"; return 1; }
     echo $jobid > .running
     # nrsqsub's MPI-IO hints (ROMIO_HINTS above). Its striping (16 x 2 MB) applies to files MPI-IO
@@ -175,7 +208,7 @@ run_case() {
         blowup=0
         # Hostfiles are (re)written for every attempt: prepare-restart.sh moves the root's
         # nodes-* into part<N>/ with the stalled series (9134627's Bo20 retry died of that).
-        printf "%s\n" "${hosts[@]:first:n}" > nodes-$jobid
+        printf "%s\n" "${mine[@]}" > nodes-$jobid
         head -1 nodes-$jobid > build-nodes-$jobid
         {
             log "attempt $try on $n nodes ($ntasks ranks): $(tr '\n' ' ' < nodes-$jobid)"
@@ -215,9 +248,24 @@ run_case() {
                     blowup=1
                 fi
             fi
+            # A node the launcher lost ends the build or the run: go on without it.
+            if [ $status -ne 0 ] && [ $status -ne 124 ]; then
+                lost=$(lost_nodes logfile-$jobid)
+                if [ -n "$lost" ]; then
+                    mapfile -t keep < <(without "$lost" "${mine[@]}")
+                    log "launcher lost $(tr '\n' ' ' <<< "$lost"), ${#keep[@]} of $n nodes left"
+                    if [ ${#keep[@]} -gt 0 ]; then
+                        mine=("${keep[@]}")
+                        n=${#mine[@]}
+                        ntasks=$((n * ranks_per_node))
+                        status=124
+                        sleep ${LOST_WAIT_S:-60}     # let the launcher end the other ranks
+                    fi
+                fi
+            fi
             log "exit status $status"
         } >> logfile-$jobid 2>&1
-        [ $status -eq 124 ] || break                       # only a hang is worth retrying
+        [ $status -eq 124 ] || break                       # a hang, blow-up or lost node (see above)
         reached_end . && break
         [ $(walltime_left) -gt $MIN_LEFT_S ] || break
         mkdir -p stalled-$jobid-$try && mv logfile-$jobid stalled-$jobid-$try/
