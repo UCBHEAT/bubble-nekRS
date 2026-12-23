@@ -24,6 +24,10 @@
 #   WATCH_KEEP=<list>   checkpoint times to keep after rendering (default "")
 #   WATCH_LIMIT_GB=<g>  per-case checkpoint cap in GB (default 120)
 #   DRYRUN=1            write bundle.pbs without building .gpucheck or calling qsub
+#
+# The job sets tolerate_node_failures=all: by default PBS ends the whole job when one of its nodes
+# fails ("node requested job die": 9180126 and 9235012). eo-bundle-lib.sh then restarts the run that
+# lost the node without it, and the other runs go on.
 set -euo pipefail
 
 : ${PROJ_ID:?PROJ_ID must be set}
@@ -106,6 +110,7 @@ cat > "$SFILE" <<EOF
 #PBS -l place=scatter
 #PBS -k doe
 #PBS -j oe
+#PBS -W tolerate_node_failures=all
 
 export BUBBLE_STOP_AT=\$((\$(date +%s) + $walltime_s - $STOP_MARGIN))
 export STALL_S=$STALL_S MAX_RETRY=$MAX_RETRY MIN_LEFT_S=$MIN_LEFT_S
