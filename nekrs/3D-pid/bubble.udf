@@ -7,6 +7,7 @@
 
 #include <ctime>
 #include <memory>
+#include <numeric>
 
 #include "isoSurface.hpp"
 #include "lvlSet.hpp"
@@ -78,6 +79,11 @@ static double traceVelocity = 0.0;
 // equivalent radius 0.09 blew up at r ~ 1.2 (its gas velocity grew from ~9 to
 // 1e5), while Nk60's identical satellite lasted until the reset at r = 2. The
 // bubble itself stays within r < 0.95 (Eo 9 Nk60, t = 20-26).
+//
+// A satellite whose surface (psi = 0.5) comes within 10 interface widths of farRadius is reset whole,
+// at once (removeFarPieces). Cut there step by step while it crossed, it blew up at the cut: Eo 4 on the
+// Nk135 mesh, t = 24.8865 (r = 1.997). At 5 widths the reset takes so much of the smeared interface, which
+// every CLSR call restores, that a slow satellite on a coarse mesh shrinks without coming any closer.
 static double farRadius = 2.0;
 static bool farFieldClean = true;
 static double traceFarField = 0.0;
@@ -86,6 +92,8 @@ static occa::memory o_farJw;       // Jw at r > farRadius, 0 within
 static double farVolume = 0.0;
 static double farRemoved = 0.0;    // gas volume reset to liquid in the sample interval
 static double farDeficitMax = 0.0; // largest 1 - psi beyond farRadius in the interval
+static occa::memory o_edgePenalty; // 2 at r <= farRadius - 10 interface widths, 0 beyond
+static double farPieceNext = -1e30; // when to look for satellites there again after finding the bubble
 // [CASEDATA] psiSnap (default 0: off): after every level set step, also set
 // psi = 1 wherever 1 - psi is below this, and record the volume removed.
 static double psiSnap = 0.0;
@@ -138,15 +146,15 @@ void UDF_Setup0(MPI_Comm comm, setupAide &options)
 }
 
 /**
- * Smallest psi at r > farRadius and where it is: {psi, x, y, z}.
+ * Smallest psi where o_penalty is 0 (default: at r > farRadius) and where it is: {psi, x, y, z}.
  */
-static void farFieldPsiMin(double out[4], bool locate)
+static void farFieldPsiMin(double out[4], bool locate, const occa::memory& o_penalty = o_nearPenalty)
 {
     mesh_t* mesh = nrs->meshV;
     const auto comm = platform->comm.mpiComm();
     auto o_tmp = platform->deviceMemoryPool.reserve<dfloat>(mesh->Nlocal);
     o_tmp.copyFrom(nrs->scalar->o_solution("cls"), mesh->Nlocal);
-    platform->linAlg->axpby(mesh->Nlocal, 1.0, o_nearPenalty, 1.0, o_tmp);
+    platform->linAlg->axpby(mesh->Nlocal, 1.0, o_penalty, 1.0, o_tmp);
     out[0] = platform->linAlg->min(mesh->Nlocal, o_tmp, comm);
     out[1] = out[2] = out[3] = 0.0;
     if (!locate) {
@@ -163,6 +171,71 @@ static void farFieldPsiMin(double out[4], bool locate)
         std::copy(w, w + 4, out);
     }
     MPI_Bcast(out, 4, MPI_DOUBLE, loc.rank, comm);
+}
+
+/**
+ * Reset every separate gas piece that reaches the edge region (where o_edgePenalty is 0) to liquid, whole
+ * and with its smeared interface. The pieces are found by marking the gas in the edge region and spreading
+ * the mark over the gas connected to it, element by element. If they hold more than a tenth of the gas,
+ * they are (connected to) the bubble, and nothing is done.
+ *
+ * @param out the gas volume of the pieces and its first moments about the setpoint (x, y, z)
+ * @return whether they were reset
+ */
+static bool removeFarPieces(double out[4])
+{
+    mesh_t* mesh = nrs->meshV;
+    const auto comm = platform->comm.mpiComm();
+    occa::memory o_psi = nrs->scalar->o_solution("cls");
+    std::vector<dfloat> psi(mesh->Nlocal), edge(mesh->Nlocal), jw(mesh->Nlocal), mark(mesh->Nlocal);
+    o_psi.copyTo(psi.data(), mesh->Nlocal);
+    o_edgePenalty.copyTo(edge.data(), mesh->Nlocal);
+    mesh->o_Jw.copyTo(jw.data(), mesh->Nlocal);
+    const auto isGas = [&](dlong n) { return 1.0 - psi[n] > 0.01; };
+    for (dlong n = 0; n < mesh->Nlocal; n++) {
+        mark[n] = (edge[n] == 0.0 && isGas(n)) ? 1.0 : 0.0;
+    }
+    // Mark the gas (or else all the rest) of every element with a marked node; return the marked nodes.
+    const auto spread = [&](bool gas) {
+        for (dlong n0 = 0; n0 < mesh->Nlocal; n0 += mesh->Np) {
+            if (*std::max_element(&mark[n0], &mark[n0] + mesh->Np) > 0) {
+                for (dlong n = n0; n < n0 + mesh->Np; n++) {
+                    if (isGas(n) == gas) mark[n] = 1.0;
+                }
+            }
+        }
+        ogsGatherScatter(mark.data(), ogsDfloat, ogsMax, mesh->ogs);
+        double count = std::accumulate(mark.begin(), mark.end(), 0.0);
+        MPI_Allreduce(MPI_IN_PLACE, &count, 1, MPI_DOUBLE, MPI_SUM, comm);
+        return count;
+    };
+    double count = -1.0, last;
+    do {
+        last = count;
+        count = spread(true);
+    } while (count != last);
+    // The faint outer part of the smeared interface: the rest of these elements and their neighbours.
+    spread(false);
+    spread(false);
+
+    auto [x, y, z] = mesh->xyzHost();
+    std::fill(out, out + 4, 0.0);
+    for (dlong n = 0; n < mesh->Nlocal; n++) {
+        if (mark[n] > 0) {
+            const double v = (1.0 - psi[n])*jw[n];
+            out[0] += v;
+            out[1] += v*(x[n] - pid.center[0]);
+            out[2] += v*(y[n] - pid.center[1]);
+            out[3] += v*(z[n] - pid.center[2]);
+            psi[n] = 1.0;
+        }
+    }
+    MPI_Allreduce(MPI_IN_PLACE, out, 4, MPI_DOUBLE, MPI_SUM, comm);
+    if (out[0] > 0.1*info.gas_volume) {
+        return false;
+    }
+    o_psi.copyFrom(psi.data(), mesh->Nlocal);
+    return true;
 }
 
 /**
@@ -547,6 +620,41 @@ void UDF_ExecuteStep(double time, int tstep)
             if (platform->comm.mpiRank() == 0) {
                 printf("trace: step=%d t=%.7e far-field psi_min=%.6g at (%.5f, %.5f, %.5f)\n",
                         tstep, time, far[0], far[1], far[2], far[3]);
+            }
+        }
+        if (farFieldClean && !o_edgePenalty.isInitialized()) {
+            // Here rather than in UDF_Setup: the first lvlSet::solve sets the interface width.
+            const double edge = farRadius - 10.0*lvlSet::getInterfaceWidth();
+            auto [x, y, z] = mesh->xyzHost();
+            std::vector<dfloat> penalty(mesh->Nlocal);
+            for (dlong n = 0; n < mesh->Nlocal; n++) {
+                const double dx = x[n] - pid.center[0], dy = y[n] - pid.center[1], dz = z[n] - pid.center[2];
+                penalty[n] = (dx*dx + dy*dy + dz*dz <= edge*edge) ? 2.0 : 0.0;
+            }
+            o_edgePenalty = platform->device.malloc<dfloat>(mesh->Nlocal);
+            o_edgePenalty.copyFrom(penalty.data(), mesh->Nlocal);
+        }
+        if (farFieldClean && time >= farPieceNext) {
+            farFieldPsiMin(far, false, o_edgePenalty);
+            if (far[0] < 0.5) {
+                double piece[4];
+                const bool removed = removeFarPieces(piece);
+                if (removed) {
+                    farRemoved += piece[0];
+                    // The gas centroid jumps, which is no motion of the bubble: leave it out of the rise
+                    // velocity (at tstep 0 its window starts below, after this).
+                    for (int d = 0; d < 3; d++) {
+                        window_e0[d] += (piece[0]*pid.error[d] - piece[1 + d])/(pid.gas_volume - piece[0]);
+                    }
+                } else {
+                    farPieceNext = time + sampleInterval;
+                }
+                if (platform->comm.mpiRank() == 0) {
+                    printf("far-field clean: step=%d t=%.7e gas of volume %.4e about (%.4f, %.4f, %.4f) reaches r = %g, %s\n",
+                            tstep, time, piece[0], piece[1]/piece[0] + pid.center[0], piece[2]/piece[0] + pid.center[1],
+                            piece[3]/piece[0] + pid.center[2], farRadius,
+                            removed ? "reset whole" : "too much for a satellite, only reset beyond that");
+                }
             }
         }
         if (farFieldClean) {
