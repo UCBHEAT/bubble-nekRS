@@ -150,6 +150,14 @@ needed at the physical density ratio (it had only run at rho ratio 40):
   satellite lasted until the reset at 2 D, and Nk60's bubble stays within
   0.95 D of the setpoint (t = 20-26).
 
+  A satellite is reset whole, with its smeared interface, as soon as its
+  surface (psi = 0.5) comes within 10 interface widths of farRadius
+  (`removeFarPieces`; the log has a `far-field clean:` line for each). Cut
+  there step by step while it crossed, a satellite of 0.16 D blew up at the
+  cut on Eo 4's Nk135 mesh (t = 24.8865). If the gas connected to the point
+  that comes too close is more than 10% of all gas, it is the bubble, and
+  only what is beyond farRadius is reset.
+
 `[CASEDATA]` switches for tests: `traceVelocity` and `traceFarField` print
 where the largest velocity or the far-field deficit is while they exceed the
 given value; `psiSnap = 0`, `farFieldClean`, `rhoSplittingFilter` and
@@ -328,7 +336,8 @@ data.csv has one row every 0.1 time units and at each job's last step:
 - `far_deficit_max`, `far_removed`, `snap_removed`: the far-field reset and
   the psi snap (see Numerics), and `u_max`, the largest velocity;
 - `bubble_dx/dy/dz`: gas centroid offset from the setpoint;
-- `rise_u/v/w`: lab-frame velocity of the bubble over the interval;
+- `rise_u/v/w`: lab-frame velocity of the bubble (the centroid of all gas,
+  without its jump when a satellite is reset) over the interval;
 - `u_gas_*`, `u_liq_*`: gas and liquid mean velocities in the frame;
 - `F_pid_*`, `pid_int_*`, `frame_u/v/w`: controller state.
 
